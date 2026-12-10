@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>강남 세무 OS</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lz-string@1.5.0/libs/lz-string.min.js"></script>
+<style>
+/* 강남 세무 OS — 고객관리 시스템과 같은 Firebase를 쓰는 신고 업무 앱
+   업체 정보는 shared/main(고객관리)에서 읽기만 하고, 이 앱의 데이터는 os_* 컬렉션에만 쓴다. */
+:root{--blue:#1A66FF;--navy:#1E293B;--bg:#F4F6FA;--card:#fff;--ink:#1E293B;--mute:#64748b;--line:#e2e8f0;--soft:#EEF3FF;--gray:#F1F5F9;--ok:#16a34a;--okB:#EAF7EE;--warn:#d97706;--warnB:#FFF7E6;--bad:#e53e3e;--badB:#FDECEC;--chg:#FFF6CC}
+[data-theme=dark]{--bg:#0F172A;--card:#172036;--ink:#E2E8F0;--mute:#94a3b8;--line:#2a3650;--soft:#1B2A4A;--gray:#1d2840;--okB:#12301F;--warnB:#3A2A10;--badB:#3A1717;--chg:#3A3214}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 'Noto Sans KR','Poppins',system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.app{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+.side{background:var(--navy);color:#cbd5e1;padding:18px 12px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
+.logo{display:flex;gap:10px;align-items:center;color:#fff;font:700 16px 'Poppins','Noto Sans KR';padding:4px 8px 16px}.logo i{width:30px;height:30px;border-radius:9px;background:var(--blue);display:grid;place-items:center;font-style:normal;font-size:14px}
+.side a{color:#cbd5e1;text-decoration:none;padding:9px 12px;border-radius:10px;display:flex;justify-content:space-between;align-items:center}
+.side a:hover{background:#ffffff12}.side a.on{background:var(--blue);color:#fff;font-weight:700}
+.side .badge{background:#ffffff22;border-radius:99px;padding:0 8px;font-size:11px}
+.side .foot{margin-top:auto;font-size:12px;padding:8px;border-top:1px solid #ffffff1a;display:flex;flex-direction:column;gap:6px}
+.side .foot button{background:#ffffff14;border:0;border-radius:8px;padding:7px;color:#e2e8f0;cursor:pointer}
+main{padding:20px 26px 60px;display:flex;flex-direction:column;gap:16px}
+.top{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:24px;margin:0;line-height:1.2}h2{font-size:16px;margin:0}
+.sub{color:var(--mute);font-size:12.5px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:9px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn.p{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:700}.btn:disabled{opacity:.45;cursor:not-allowed}
+.search{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:8px 12px;width:280px}
+.tabs{display:flex;gap:4px;background:var(--gray);padding:4px;border-radius:11px;width:max-content;max-width:100%;overflow-x:auto}
+.tabs button{border:0;background:none;padding:6px 12px;border-radius:8px;cursor:pointer;white-space:nowrap;color:var(--mute)}
+.tabs button[aria-selected=true]{background:var(--card);color:var(--ink);font-weight:700;box-shadow:0 1px 2px #0002}
+.kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
+.kpi{border:1px solid var(--line);border-radius:12px;padding:10px 12px;background:var(--card)}.kpi b{display:block;font:700 22px 'Poppins';font-variant-numeric:tabular-nums}.kpi span{font-size:12px;color:var(--mute)}
+.kpi.warn{border-color:var(--warn);background:var(--warnB)}
+.scroll{overflow:auto;max-height:70vh;border:1px solid var(--line);border-radius:12px}
+table{border-collapse:separate;border-spacing:0;width:100%;font-size:13px}
+th{position:sticky;top:0;background:var(--gray);text-align:left;font-weight:700;color:var(--mute);padding:8px;border-bottom:1px solid var(--line);white-space:nowrap;z-index:1}
+td{padding:5px 8px;border-bottom:1px solid var(--line);white-space:nowrap;background:var(--card)}
+td.g{background:var(--gray)}td.r,th.r{text-align:right;font-variant-numeric:tabular-nums}
+tr.done td{background:var(--okB)}tr.done td.g{background:var(--okB)}tr.pick td{background:var(--soft)}
+td input[type=text],td input:not([type]){border:1px solid var(--line);border-radius:7px;padding:4px 6px;width:110px;background:var(--card)}
+td select{border:1px solid var(--line);border-radius:7px;padding:4px;background:var(--card);max-width:150px}
+td input[type=checkbox]{width:17px;height:17px;accent-color:var(--blue)}
+td :disabled{opacity:.55}
+.chip{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;background:var(--soft);color:var(--blue);font-weight:600}
+.chip.y{background:var(--okB);color:var(--ok)}.chip.e{background:var(--badB);color:var(--bad)}.chip.w{background:var(--warnB);color:var(--warn)}.chip.n{background:var(--gray);color:var(--mute)}
+.chg{background:var(--chg)!important}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
+.rc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);display:flex;flex-direction:column;gap:6px}
+.list li{padding:8px 0;border-bottom:1px solid var(--line);list-style:none;display:flex;justify-content:space-between;gap:10px}.list{margin:0;padding:0}
+.drawer{position:fixed;inset:0 0 0 auto;width:min(460px,100%);background:var(--card);border-left:1px solid var(--line);box-shadow:-10px 0 30px #0003;padding:20px;overflow:auto;z-index:20;display:none}
+.drawer.on{display:block}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--navy);color:#fff;padding:10px 16px;border-radius:10px;opacity:0;transition:.2s;pointer-events:none;z-index:30}.toast.on{opacity:1}
+.login{min-height:100vh;display:grid;place-items:center;padding:20px}
+.login .card{width:min(380px,100%);display:flex;flex-direction:column;gap:10px}
+.login input,.form input,.form select,.form textarea{border:1px solid var(--line);border-radius:9px;padding:9px 11px;background:var(--card);width:100%}
+.demo{background:var(--warnB);color:var(--warn);border-radius:10px;padding:8px 12px;font-size:12.5px;font-weight:600}
+.tpl{white-space:pre-wrap;background:var(--gray);border-radius:10px;padding:12px;font-size:13px}
+.grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+.hide{display:none!important}
+@media(max-width:900px){.app{grid-template-columns:1fr}.side{position:static;height:auto;flex-direction:row;flex-wrap:wrap}.side .foot{display:none}.grid2{grid-template-columns:1fr}.search{width:100%}}
+</style>
+</head>
+<body>
+<div id="loginView" class="login hide"><div class="card">
+ <div class="logo" style="color:var(--ink);padding:0"><i style="color:#fff">OS</i>강남 세무 OS</div>
+ <div class="sub">고객관리 시스템과 같은 계정으로 로그인해요. 고객관리에서 이미 로그인했다면 자동으로 들어와요.</div>
+ <input id="lgEmail" type="email" placeholder="이메일" autocomplete="username">
+ <input id="lgPw" type="password" placeholder="비밀번호" autocomplete="current-password">
+ <button class="btn p" id="lgBtn">로그인</button>
+ <div class="sub" id="lgMsg"></div>
+</div></div>
+
+<div id="appView" class="app hide">
+ <nav class="side" aria-label="메뉴">
+  <div class="logo"><i>OS</i>강남 세무 OS</div>
+  <a href="#home" data-v="home">홈 · 오늘 할 일</a>
+  <a href="#vat" data-v="vat">부가세 신고리스트 <span class="badge" id="bVat"></span></a>
+  <a href="#fee" data-v="fee">2부 수수료 청구 <span class="badge" id="bFee"></span></a>
+  <a href="#clients" data-v="clients">업체 (고객관리 연동)</a>
+  <a href="#settings" data-v="settings">설정 · 기준표</a>
+  <a href="./index.html">↗ 고객관리 시스템</a>
+  <div class="foot"><span id="meBox"></span><button id="themeBtn">다크 모드</button><button id="outBtn">로그아웃</button></div>
+ </nav>
+ <main id="main"></main>
+</div>
+<div class="drawer" id="drawer" role="dialog" aria-label="업체 상세"></div>
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+{
+// ───────── 기본값 · 규칙 ─────────
+const SEASON='2026-2vat',SEASON_NAME='26년 2기 부가세 확정',DEADLINE='2027-01-25';
+const STG=['미착수','작성중','피드백요청','피드백완료','수정요청','수정중','결재올림','결재중','결재완료','신고완료','보고서발송완료'];
+const REC=['미요청','요청','수령','미해당'],CARD=['','필요','요청완료','수령','불필요'],PAY=['CMS 출금','별도 입금'],RES=['','출금 예정','입금 대기','출금 완료','입금 확인','출금 실패','미입금'];
+const DEF_CFG={fee:{'구매대행':100000,'오픈마켓(5개이하)':150000,'오픈마켓(10개이하)':200000,'오픈마켓(20개이하)':250000,'쇼피':200000,'일반사업자':100000,'임대(1건)':50000,'임대(5건 이상)':100000,'임대(10건 이상)':200000,'매입만 있음':50000,'무실적':0},
+ holidays:['2027-01-01','2027-02-06','2027-02-07','2027-02-08','2027-02-09','2027-03-01','2027-05-05','2027-05-13','2027-06-06','2027-08-15','2027-08-16','2027-09-14','2027-09-15','2027-09-16','2027-10-03','2027-10-04','2027-10-09','2027-10-11','2027-12-25','2027-12-27'],
+ targets:[['2027-01-18',20],['2027-01-20',40],['2027-01-22',80],['2027-01-25',100]],account:''};
+const IMPORTANT=['stage','feeType','adj','adjWhy','recv','pay','mgr','ops','res','excluded'];
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Number(n||0).toLocaleString('ko-KR'),num=v=>Number(String(v).replace(/[^\d-]/g,''))||0;
+const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2400)};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const Dt=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)},addD=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const dkey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
+const kd=d=>(d.getMonth()+1)+'월 '+d.getDate()+'일('+'일월화수목금토'[d.getDay()]+')';
+const offD=d=>d.getDay()==0||d.getDay()==6||(S.cfg.holidays||[]).includes(dkey(d));
+const nextBiz=d=>{if(d.getDay()==6)d=addD(d,2);else if(d.getDay()==0)d=addD(d,1);while(offD(d))d=addD(d,1);return d};
+const sched=()=>{const b=nextBiz(addD(Dt(DEADLINE),2));return{b,conf:addD(b,1),c:nextBiz(addD(b,2))}};
+
+// ───────── 상태 ─────────
+const DEMO=new URLSearchParams(location.search).has('demo');
+const S={me:null,clients:[],rows:{},cfg:JSON.parse(JSON.stringify(DEF_CFG)),memos:[],audit:[],view:'home',mine:true,todo:false,q:'',cg:0,mode:'table',sel:null,dirty:false,showOff:false,byOwner:false};
+const cOf=id=>S.clients.find(c=>c.id==id);
+const rowOf=id=>Object.assign({stage:'미착수',rec:'미요청',card:'',meal:false,car:false,sale:0,buy:0,info:false,date:'',slip:false,rep:false,paid:false,flow:false,memo:'',confirmed:false,excluded:false,exWhy:'',feeType:'',adj:'',adjWhy:'',recv:'',rel:'',mgr:false,ops:false,pay:'CMS 출금',sent:false,res:''},S.rows[id]||{});
+const st=r=>STG.indexOf(r.stage)+1;
+const isAdmin=()=>!!(S.me&&S.me.admin);
+const canEdit=c=>isAdmin()||(S.me&&S.me.name&&c&&(c.manager==S.me.name||c.sub==S.me.name));
+const vatTargets=()=>S.clients.filter(c=>c.status==='활성'&&c.taxType!=='면세신고대상');
+const feeBase=r=>S.cfg.fee[r.feeType]??0,sup=r=>r.adj!==''&&r.adj!=null?num(r.adj):feeBase(r);
+const targetNow=()=>{let p=0;for(const [d,v] of S.cfg.targets||[])if(d<=today())p=v;return p};
+
+// ───────── 저장소 (Firebase / 가상 데이터) ─────────
+const API=(()=>{
+ if(DEMO){
+  const K='os_demo_v1';let L;try{L=JSON.parse(localStorage.getItem(K))||{}}catch(e){L={}}
+  L.rows=L.rows||{};L.memos=L.memos||[];L.audit=L.audit||[];L.cfg=L.cfg||null;
+  const save=()=>{try{localStorage.setItem(K,JSON.stringify(L))}catch(e){}};
+  const names=['하늘상점','바다물산','숲속카페','달빛스튜디오','꽃길플라워','새벽베이커리','별빛글로벌','구름트레이드','해솔마켓','미래상사','초록농장','다온리빙','한빛면세학원','소나무약국'];
+  const CL=names.map((n,i)=>({id:(i<6||i>11?'1-':'2-')+(i+1),name:'(가상) '+n,bizNo:(101+i)+'-**-*'+String(i+1).padStart(4,'0'),type:i<6||i>11?'1부':'2부',entityType:['개인','법인','간이','개인','개인','성실개인','개인','법인','개인','법인','개인','개인','개인','개인'][i],taxType:i>=12?'면세신고대상':'부가세신고대상',status:i==11?'해임':'활성',manager:['담당자A','담당자B','담당자A','담당자C','','담당자A','담당자B','담당자A','담당자C','담당자A','담당자B','담당자A','담당자C','담당자A'][i],ownerName:'(가상) 대표'+(i+1),fee:[150000,250000,90000,100000,100000,150000,50000,200000,100000,150000,50000,100000,120000,100000][i]}));
+  return{
+   start(onUser){setTimeout(()=>onUser({uid:'demo',email:'demo@example.com',name:'담당자A',admin:true}),0)},
+   watchClients(cb){cb(CL)},watchRows(cb){cb(L.rows)},watchCfg(cb){cb(L.cfg)},watchMemos(cb){cb(L.memos)},watchAudit(cb){cb(L.audit)},
+   saveRow(id,patch){L.rows[id]=Object.assign({},L.rows[id],patch);save();return Promise.resolve()},
+   saveCfg(c){L.cfg=c;save();return Promise.resolve()},
+   addMemo(m){L.memos.unshift(m);save();return Promise.resolve()},
+   audit(a){L.audit.unshift(a);L.audit=L.audit.slice(0,300);save()},
+   setName(n){S.me.name=n;return Promise.resolve()},signIn(){},signOut(){localStorage.removeItem(K);location.reload()}};
+ }
+ const cfgFb={apiKey:"AIzaSyCPdxdTLXqhZu_znLD34UomAhUhq98mE90",authDomain:"taxclientmanager.firebaseapp.com",projectId:"taxclientmanager",storageBucket:"taxclientmanager.firebasestorage.app",messagingSenderId:"999618365533",appId:"1:999618365533:web:2a93da71d14fbc5d8025b4"};
+ firebase.initializeApp(cfgFb);const auth=firebase.auth(),db=firebase.firestore();
+ try{db.settings({experimentalForceLongPolling:true})}catch(e){}
+ const rowsCol=()=>db.collection('os_seasons').doc(SEASON).collection('rows');
+ const unpack=d=>{if(!d)return null;try{if(d.compressed&&d.dataZ)return JSON.parse(LZString.decompressFromUTF16(d.dataZ));if(d.data)return JSON.parse(d.data)}catch(e){}return null};
+ return{
+  start(onUser,onOut){auth.onAuthStateChanged(async u=>{
+   if(!u)return onOut();
+   const t=today(),k='_loginDate_'+u.uid,last=localStorage.getItem(k);
+   if(last&&last<t){auth.signOut();return onOut('하루가 지나 다시 로그인이 필요해요')}
+   if(!last)localStorage.setItem(k,t);
+   let allowed=null,admins=[];
+   try{const a=await db.collection('config').doc('allowedEmails').get();if(a.exists){allowed=a.data().emails||null;admins=a.data().admins||[]}}catch(e){}
+   const em=u.email.toLowerCase();
+   if(allowed&&!allowed.map(x=>x.toLowerCase()).includes(em)){auth.signOut();return onOut('허가되지 않은 이메일이에요. 관리자에게 문의하세요.')}
+   let name='';try{const m=await db.collection('os_users').doc(u.uid).get();if(m.exists)name=m.data().name||''}catch(e){}
+   onUser({uid:u.uid,email:u.email,name,admin:admins.map(x=>x.toLowerCase()).includes(em)})})},
+  signIn(e,p){return auth.signInWithEmailAndPassword(e,p).then(c=>{localStorage.setItem('_loginDate_'+c.user.uid,today())})},
+  signOut(){auth.signOut()},
+  // 고객관리 데이터는 읽기만 한다 (shared/main에는 절대 쓰지 않음)
+  watchClients(cb,err){return db.collection('shared').doc('main').onSnapshot(s=>{const d=unpack(s.data());if(d&&Array.isArray(d.clients))cb(d.clients,d.staff||[])},err)},
+  watchRows(cb,err){return rowsCol().onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
+  watchCfg(cb){return db.collection('os_config').doc('main').onSnapshot(s=>cb(s.exists?s.data():null),()=>{})},
+  watchMemos(cb){return db.collection('os_memos').orderBy('at','desc').limit(1000).onSnapshot(s=>cb(s.docs.map(d=>d.data())),()=>{})},
+  watchAudit(cb){return db.collection('os_audit').orderBy('at','desc').limit(300).onSnapshot(s=>cb(s.docs.map(d=>d.data())),()=>{})},
+  saveRow(id,patch){return rowsCol().doc(id).set(Object.assign({},patch,{updatedAt:Date.now(),updatedBy:S.me.email}),{merge:true})},
+  saveCfg(c){return db.collection('os_config').doc('main').set(c)},
+  addMemo(m){return db.collection('os_memos').add(m)},
+  audit(a){db.collection('os_audit').add(a).catch(()=>{})},
+  setName(n){return db.collection('os_users').doc(S.me.uid).set({name:n,email:S.me.email},{merge:true}).then(()=>{S.me.name=n})}};
+})();
+
+// ───────── 화면 공통 ─────────
+const V={};
+const draw=()=>{if(S.dirty)return;document.querySelectorAll('.side a[data-v]').forEach(a=>a.classList.toggle('on',a.dataset.v==S.view));
+ const T=vatTargets(),mine=T.filter(c=>c.manager==S.me?.name);$('#bVat').textContent=(S.mine?mine:T).length;$('#bFee').textContent=T.filter(c=>c.type==='2부').length;
+ $('#main').innerHTML=(DEMO?'<div class="demo">가상 데이터 모드예요. 실제 고객관리 데이터와 연결되지 않고, 이 브라우저에만 저장돼요.</div>':'')+(V[S.view]||V.home)();after[S.view]&&after[S.view]()};
+const after={};
+const route=()=>{S.view=(location.hash||'#home').slice(1);if(!V[S.view])S.view='home';S.dirty=false;draw()};
+addEventListener('hashchange',route);
+document.addEventListener('focusout',()=>{setTimeout(()=>{if(S.dirty&&!document.activeElement.closest?.('#main td, #drawer')){S.dirty=false;draw()}},0)});
+const listRows=(fee)=>{let T=vatTargets();if(fee)T=T.filter(c=>c.type==='2부');
+ if(S.mine)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
+ if(S.q){const q=S.q.toLowerCase();T=T.filter(c=>[c.name,c.bizNo,c.ownerName,rowOf(c.id).memo].join(' ').toLowerCase().includes(q))}
+ if(S.todo)T=T.filter(c=>st(rowOf(c.id))<10);
+ return T.sort((a,b)=>st(rowOf(a.id))-st(rowOf(b.id))||String(a.name).localeCompare(b.name,'ko'))};
+const scopeBar=(extra='')=>`<div class="row"><div class="tabs"><button data-mine="1" aria-selected="${S.mine}">내 업체</button><button data-mine="0" aria-selected="${!S.mine}">전체 (보기만)</button></div><label class="row sub"><input type="checkbox" id="todoChk" ${S.todo?'checked':''}> 미완료만</label><input class="search" id="qBox" placeholder="상호 · 사업자번호 · 대표자 · 메모 검색" value="${esc(S.q)}">${extra}</div>`;
+
+// ───────── 홈 ─────────
+V.home=()=>{const T=vatTargets(),my=T.filter(c=>c.manager==S.me.name),R=c=>rowOf(c.id);
+ const k=L=>{const n=L.length||1;return{n:L.length,rec:L.filter(c=>['수령','미해당'].includes(R(c).rec)).length,up:L.filter(c=>st(R(c))>=7).length,ok:L.filter(c=>st(R(c))>=9).length,done:L.filter(c=>st(R(c))>=10).length,pct:Math.round(L.filter(c=>st(R(c))>=9).length/n*100)}};
+ const a=k(my),b=k(T),tg=targetNow(),s=sched();
+ const todo=[];my.forEach(c=>{const r=R(c);if(!r.confirmed&&!r.excluded)todo.push([c,'대상 확인 안 함','w']);if(st(r)<10&&['미요청','요청'].includes(r.rec))todo.push([c,'자료 '+r.rec,'n']);if(r.card=='필요')todo.push([c,'개인카드 자료요청 필요','w']);if(['수정요청','피드백요청'].includes(r.stage))todo.push([c,r.stage,'e']);if(c.type==='2부'&&st(r)>=10&&!r.mgr)todo.push([c,'2부 수수료 입력·관리자 확인 대기','w'])});
+ const noMgr=T.filter(c=>!c.manager);const adm=isAdmin()?T.filter(c=>c.type==='2부'&&st(R(c))>=10&&!R(c).mgr):[];
+ return `<div class="top"><div><div class="sub">${SEASON_NAME} · 신고 마감 ${kd(Dt(DEADLINE))} · 오늘 ${today()}</div><h1>${esc(S.me.name||'')}님, 오늘 할 일 ${todo.length}건</h1></div><a class="btn p" href="#vat">신고리스트 열기</a></div>
+ <div class="card"><h2>내 진도</h2><div class="kpis" style="margin-top:10px">${[['내 대상',a.n],['자료수령',a.rec],['결재올림↑',a.up],['결재완료',a.ok],['신고완료',a.done]].map(([x,y])=>`<div class="kpi"><span>${x}</span><b>${y}</b></div>`).join('')}<div class="kpi ${a.pct<tg?'warn':''}"><span>결재완료율 · 오늘 목표 ${tg}%</span><b>${a.pct}%</b></div></div>${a.pct<tg?'<div class="sub" style="margin-top:8px;color:var(--warn)">⚠ 오늘 목표보다 낮아요</div>':''}</div>
+ <div class="grid2"><div class="card"><h2>오늘 할 일 · 체크포인트</h2><ul class="list" style="margin-top:6px">${todo.slice(0,40).map(([c,t,cl])=>`<li><a href="#vat" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a><span class="chip ${cl}">${esc(t)}</span></li>`).join('')||'<li class="sub">할 일이 없어요</li>'}</ul></div>
+ <div style="display:flex;flex-direction:column;gap:16px"><div class="card"><h2>지점 전체</h2><div class="kpis" style="margin-top:10px">${[['대상',b.n],['결재완료',b.ok],['신고완료',b.done],['결재완료율',b.pct+'%']].map(([x,y])=>`<div class="kpi"><span>${x}</span><b>${y}</b></div>`).join('')}</div></div>
+ <div class="card"><h2>2부 수수료 일정</h2><div class="sub" style="margin-top:6px">청구 ${kd(s.b)} · 고객 확인 ${kd(s.conf)}까지 · CMS 출금 ${kd(s.c)}</div>${adm.length?`<div style="margin-top:8px"><span class="chip w">관리자 확인 대기 ${adm.length}건</span> <a href="#fee">청구 화면으로</a></div>`:''}</div>
+ ${noMgr.length?`<div class="card"><h2>담당자 미지정 ${noMgr.length}곳</h2><div class="sub" style="margin-top:6px">고객관리 시스템에서 담당자를 지정하면 여기서 바로 반영돼요.</div><div class="sub" style="margin-top:6px">${noMgr.slice(0,8).map(c=>esc(c.name)).join(' · ')}${noMgr.length>8?' 외':''}</div></div>`:''}</div></div>`};
+
+// ───────── 부가세 신고리스트 ─────────
+const CG=['자료 · 진행','세액 · 신고 후','2부 수수료'];
+const inp=(c,r,f,type,opts)=>{const dis=canEdit(c)?'':'disabled',id=esc(c.id);
+ if(type=='cb')return `<input type="checkbox" data-id="${id}" data-f="${f}" ${r[f]?'checked':''} ${dis} aria-label="${esc(c.name)} ${f}">`;
+ if(type=='sel')return `<select data-id="${id}" data-f="${f}" ${dis}>${opts.map(o=>`<option ${o==r[f]?'selected':''}>${esc(o)}</option>`).join('')}</select>`;
+ return `<input data-id="${id}" data-f="${f}" value="${esc(type=='n'&&r[f]!==''?fmt(r[f]):r[f])}" ${type=='n'?'inputmode="numeric" style="width:100px;text-align:right"':''} ${dis}>`};
+V.vat=()=>{const T=listRows(),R=c=>rowOf(c.id),n=T.length||1;
+ const K=[['대상',T.length],['자료수령',T.filter(c=>['수령','미해당'].includes(R(c).rec)).length],['결재올림↑',T.filter(c=>st(R(c))>=7).length],['결재완료',T.filter(c=>st(R(c))>=9).length],['신고완료',T.filter(c=>st(R(c))>=10).length],['신고완료율',Math.round(T.filter(c=>st(R(c))>=10).length/n*100)+'%'],['2부 업체',T.filter(c=>c.type==='2부').length],['대상 확인 안 함',T.filter(c=>!R(c).confirmed&&!R(c).excluded).length],['개인카드 요청 필요',T.filter(c=>R(c).card=='필요').length]];
+ const G=[['대상 확인','신고기간','개인카드 자료요청','식대공제','차량공제','자료수령','진행현황','특이사항'],['매출세액','매입세액','납부(환급)세액','세액안내','신고일자','납부서 전달','세모 보고서','납부확인','상담내역(플로우)'],['2부 유형','기준 수수료','조정 금액','조정 사유','공급가액','세액','합계','공급받는자(다를 때)','관련 1부업체']][S.cg];
+ const cells=(c,r)=>{if(S.cg==0)return `<td>${inp(c,r,'confirmed','cb')}${r.excluded?' <span class="chip e">제외</span>':''}</td><td>${inp(c,r,'period')}</td><td>${inp(c,r,'card','sel',CARD)}</td><td>${inp(c,r,'meal','cb')}</td><td>${inp(c,r,'car','cb')}</td><td>${inp(c,r,'rec','sel',REC)}</td><td>${inp(c,r,'stage','sel',STG)}</td><td>${inp(c,r,'memo')}</td>`;
+  if(S.cg==1){const tx=num(r.sale)-num(r.buy);return `<td>${inp(c,r,'sale','n')}</td><td>${inp(c,r,'buy','n')}</td><td class="g r" style="color:${tx<0?'var(--ok)':'inherit'}">${fmt(tx)}</td><td>${inp(c,r,'info','cb')}</td><td>${inp(c,r,'date')}</td><td>${inp(c,r,'slip','cb')}</td><td>${inp(c,r,'rep','cb')}</td><td>${inp(c,r,'paid','cb')}</td><td>${inp(c,r,'flow','cb')}</td>`}
+  if(c.type!=='2부')return `<td colspan="9" class="g sub">${esc(c.type||'1부')} 업체라 2부 수수료가 없어요</td>`;
+  const s=sup(r);return `<td>${inp(c,r,'feeType','sel',['',...Object.keys(S.cfg.fee)])}</td><td class="g r">${fmt(feeBase(r))}</td><td>${inp(c,r,'adj','n')}</td><td class="${r.adj!==''&&!r.adjWhy?'chg':''}">${inp(c,r,'adjWhy')}</td><td class="g r">${fmt(s)}</td><td class="g r">${fmt(s/10)}</td><td class="g r">${fmt(s*1.1)}</td><td>${inp(c,r,'recv')}</td><td>${inp(c,r,'rel')}</td>`};
+ const head=['NO','담당자','업체명','사업자번호','구분','유형'];
+ const body=S.mode=='table'?`<div class="scroll"><table id="grid"><thead><tr>${head.concat(G).map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${T.map((c,i)=>{const r=R(c);return `<tr class="${st(r)>=10?'done':''}"><td class="r">${i+1}</td><td>${esc(c.manager||'—')}</td><td><a href="#" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td class="g">${esc(c.bizNo)}</td><td class="g">${esc(c.type)}</td><td class="g">${esc(c.entityType)}</td>${cells(c,r)}</tr>`}).join('')||'<tr><td colspan="20" class="sub">업체가 없어요</td></tr>'}</tbody></table></div>`
+ :`<div class="cards">${T.map(c=>{const r=R(c);return `<div class="rc"><div class="row" style="justify-content:space-between"><b>${esc(c.name)}</b><span class="chip ${st(r)>=10?'y':st(r)>=7?'':'n'}">${esc(r.stage)}</span></div><div class="sub">${esc(c.manager||'담당자 미지정')} · ${esc(c.type)} · ${esc(c.entityType)}</div><div class="row">진행 ${inp(c,r,'stage','sel',STG)}</div><div class="row">자료 ${inp(c,r,'rec','sel',REC)} 카드 ${inp(c,r,'card','sel',CARD)}</div><button class="btn" data-open="${esc(c.id)}">상세</button></div>`}).join('')}</div>`;
+ return `<div class="top"><div><div class="sub">대상 = 고객관리에서 계약 '활성'이고 면세신고대상이 아닌 업체 (자동) · 담당자가 대상 확인 · 회색 열은 고객관리에서 자동</div><h1>${SEASON_NAME} 신고리스트</h1></div><div class="row"><button class="btn" id="csvBtn">CSV 내려받기 (구글시트용)</button></div></div>
+ <div class="card"><div class="kpis">${K.map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join('')}</div><div class="sub" style="margin-top:8px">목표(결재완료율): ${S.cfg.targets.map(([d,v])=>d.slice(5).replace('-','/')+' '+v+'%').join(' · ')} · 오늘 목표 ${targetNow()}% · 신고완료 이상이면 줄이 초록색</div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:12px">${scopeBar(`<div class="tabs"><button data-mode="table" aria-selected="${S.mode=='table'}">표</button><button data-mode="card" aria-selected="${S.mode=='card'}">카드</button></div>`)}
+ ${S.mode=='table'?`<div class="row" style="justify-content:space-between"><div class="tabs">${CG.map((g,k)=>`<button data-cg="${k}" aria-selected="${k==S.cg}">${g}</button>`).join('')}</div><span class="sub">↑ ↓ / Enter 로 아래 칸 이동 · 내 업체만 고칠 수 있어요${isAdmin()?' (관리자는 전체)':''}</span></div>`:''}${body}</div>`};
+after.vat=()=>{const g=$('#grid');if(!g)return;g.addEventListener('keydown',e=>{const t=e.target;if(!t.dataset.f)return;const isSel=t.tagName=='SELECT';
+ if(!(e.key=='Enter'||((e.key=='ArrowDown'||e.key=='ArrowUp')&&(!isSel||e.ctrlKey))))return;e.preventDefault();
+ const td=t.closest('td'),tr=td.closest('tr'),ci=[...tr.children].indexOf(td),nx=e.key=='ArrowUp'?tr.previousElementSibling:tr.nextElementSibling;
+ if(t.matches('input:not([type=checkbox])'))t.dispatchEvent(new Event('change',{bubbles:true}));
+ const el=nx&&nx.children[ci]&&nx.children[ci].querySelector('[data-f]');if(el){S.dirty=true;el.focus();el.select&&el.select()}})};
+
+// ───────── 2부 수수료 청구 ─────────
+const feeMsg=(c,r)=>{const s=sup(r),sc=sched();if(!r.mgr)return '관리자 확인 전이라 아직 보낼 수 없어요.';if(!s)return `청구 금액이 0원이라 알림톡을 보내지 않아요.`;
+ return `[세무법인 엑스퍼트 강남지점 · 담당 ${c.manager||''}]\n${c.name} 대표님, ${SEASON_NAME} 신고수수료 안내예요.\n공급가액 ${fmt(s)}원 + 세액 ${fmt(s/10)}원 = 합계 ${fmt(s*1.1)}원\n\n· 청구일: ${kd(sc.b)}\n· 출금: ${r.pay=='CMS 출금'?kd(sc.c)+'에 CMS로 자동 출금돼요. 별도로 입금하셔도 돼요. 원하시면 '+kd(sc.conf)+'까지 아래 링크에서 체크해 주세요.':'별도 입금을 선택하셨어요. '+kd(sc.c)+'까지 '+(S.cfg.account||'#{입금계좌}')+'로 입금해 주세요.'}\n· 세금계산서: '${r.recv||c.name}' 이름으로 발행돼요.${r.recv?'':' 다른 사업자 이름으로 받으시려면 링크에서 사업자명과 사업자등록번호를 입력해 주세요.'}\n▶ 확인 링크: #{확인링크}`};
+V.fee=()=>{const T=listRows(true),R=c=>rowOf(c.id),sc=sched();if(!S.sel||!T.find(c=>c.id==S.sel))S.sel=T[0]?.id;
+ const sel=cOf(S.sel),sr=sel&&R(sel);
+ return `<div class="top"><div><div class="sub">고객관리에서 구분이 '2부'인 업체가 자동으로 들어와요 → 담당자 입력 → 관리자 확인 → 경영지원 확인(세금계산서) → 알림톡</div><h1>2부 수수료 청구</h1></div><span class="chip">공급가액 합계 ${fmt(T.reduce((a,c)=>a+sup(R(c)),0))}원</span></div>
+ <div class="card"><div class="row" style="justify-content:space-between"><h2>청구 일정 (규칙 자동 계산)</h2><span class="sub">청구일 = 마감 +2일(주말·공휴일이면 다음 평일) · CMS = 청구일 +2일(주말·공휴일이면 다음 평일)</span></div><div class="kpis" style="margin-top:10px">${[['신고 마감',kd(Dt(DEADLINE))],['청구일',kd(sc.b)],['고객 확인 마감',kd(sc.conf)],['CMS 출금 · 별도 입금 기한',kd(sc.c)]].map(([a,b])=>`<div class="kpi"><span>${a}</span><b style="font-size:16px">${b}</b></div>`).join('')}</div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:12px">${scopeBar()}<div class="scroll"><table id="grid"><thead><tr>${['2부 업체','담당자','2부 유형','공급가액','세액','합계','조정 사유','수납','공급받는자','관리자 확인','경영지원 확인','알림톡','결과'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${T.map(c=>{const r=R(c),s=sup(r),bad=r.adj!==''&&!r.adjWhy;
+  return `<tr class="${c.id==S.sel?'pick':''}"><td><a href="#" data-pick="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td>${esc(c.manager||'—')}</td><td>${inp(c,r,'feeType','sel',['',...Object.keys(S.cfg.fee)])}</td><td class="r">${fmt(s)}</td><td class="r">${fmt(s/10)}</td><td class="r">${fmt(s*1.1)}</td><td class="${bad?'chg':''}">${r.adj!==''?esc(r.adjWhy||'⚠ 사유 필요'):'—'}</td><td>${inp(c,r,'pay','sel',PAY)}</td><td>${esc(r.recv||c.name)}</td><td><input type="checkbox" data-id="${esc(c.id)}" data-f="mgr" ${r.mgr?'checked':''} ${isAdmin()&&!bad&&r.feeType?'':'disabled'} aria-label="관리자 확인"></td><td>${inp(c,r,'ops','cb')}</td><td>${!s&&r.feeType?'보내지 않음':r.sent?'<span class="chip y">발송</span>':r.mgr?'<span class="chip w">발송 대기</span>':'<span class="chip n">확인 대기</span>'}</td><td>${inp(c,r,'res','sel',RES)}</td></tr>`}).join('')||'<tr><td colspan="13" class="sub">2부 업체가 없어요</td></tr>'}</tbody></table></div><div class="sub">관리자 확인은 2부 유형이 있고, 조정 금액에 사유가 있을 때만 켤 수 있어요. 2부 유형·조정 금액은 신고리스트의 '2부 수수료' 묶음에서 바꿔요.</div></div>
+ ${sel?`<div class="card"><div class="row" style="justify-content:space-between"><h2>알림톡 문구 · ${esc(sel.name)}</h2><div class="row"><button class="btn" id="copyMsg">문구 복사</button><button class="btn p" id="markSent" ${sr.mgr&&sup(sr)&&canEdit(sel)?'':'disabled'}>발송함으로 표시</button></div></div><div class="tpl" style="margin-top:10px" id="msgBox">${esc(feeMsg(sel,sr))}</div><div class="sub" style="margin-top:8px">알림톡 자동 발송과 고객 확인 링크는 다음 단계에서 붙여요. 지금은 문구를 복사해 보내고 '발송함으로 표시'를 눌러 주세요.</div></div>`:''}`};
+after.fee=()=>{$('#copyMsg')?.addEventListener('click',()=>{navigator.clipboard.writeText($('#msgBox').textContent).then(()=>toast('문구를 복사했어요'),()=>toast('복사하지 못했어요'))});
+ $('#markSent')?.addEventListener('click',()=>{const r=rowOf(S.sel);saveField(S.sel,'sent',true);if(!r.res)saveField(S.sel,'res',r.pay=='CMS 출금'?'출금 예정':'입금 대기');toast('발송함으로 표시했어요')})};
+
+// ───────── 업체 (고객관리 연동) ─────────
+V.clients=()=>{let L=S.clients.filter(c=>S.showOff||c.status==='활성');if(S.q){const q=S.q.toLowerCase();L=L.filter(c=>[c.name,c.bizNo,c.ownerName,...S.memos.filter(m=>m.cid==c.id).map(m=>m.text)].join(' ').toLowerCase().includes(q))}
+ L=L.slice().sort((a,b)=>S.byOwner?String(a.ownerName).localeCompare(b.ownerName,'ko'):String(a.name).localeCompare(b.name,'ko'));
+ return `<div class="top"><div><div class="sub">고객관리 시스템의 업체가 실시간으로 들어와요 (여기서는 읽기만). 업체 정보 수정은 고객관리에서 해 주세요.</div><h1>업체 ${L.length}곳</h1></div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:12px"><div class="row"><input class="search" id="qBox" placeholder="상호 · 사업자번호 · 대표자 · 메모 검색" value="${esc(S.q)}"><label class="row sub"><input type="checkbox" id="offChk" ${S.showOff?'checked':''}> 해임 업체도 보기</label><label class="row sub"><input type="checkbox" id="ownChk" ${S.byOwner?'checked':''}> 대표자 순으로 묶어 보기</label></div>
+ <div class="scroll"><table><thead><tr>${['업체명','대표자','사업자번호','구분','유형','과세','담당자','계약','기장료(월)','메모'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${L.map(c=>`<tr><td><a href="#" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td>${esc(c.ownerName)}</td><td>${esc(c.bizNo)}</td><td>${esc(c.type)}</td><td>${esc(c.entityType)}</td><td>${esc((c.taxType||'').replace('신고대상',''))}</td><td>${esc(c.manager||'—')}</td><td><span class="chip ${c.status==='활성'?'y':'n'}">${esc(c.status)}</span></td><td class="r">${c.fee?fmt(c.fee):'—'}</td><td class="sub">${S.memos.filter(m=>m.cid==c.id).length||''}</td></tr>`).join('')}</tbody></table></div></div>`};
+
+const openDrawer=id=>{const c=cOf(id);if(!c)return;const r=rowOf(id),M=S.memos.filter(m=>m.cid==id),A=S.audit.filter(a=>a.cid==id).slice(0,15);
+ $('#drawer').innerHTML=`<div class="row" style="justify-content:space-between"><h2>${esc(c.name)}</h2><button class="btn" id="dClose">닫기</button></div>
+ <div class="sub" style="margin-top:4px">${esc(c.bizNo)} · ${esc(c.type)} · ${esc(c.entityType)} · 담당 ${esc(c.manager||'미지정')} · 대표 ${esc(c.ownerName)}</div>
+ <div class="card" style="margin-top:12px"><h2>${SEASON_NAME}</h2><div class="sub" style="margin-top:6px">진행 ${esc(r.stage)} · 자료 ${esc(r.rec)}${c.type==='2부'?' · 2부 '+esc(r.feeType||'유형 미정')+' '+fmt(sup(r))+'원':''}</div>
+ ${canEdit(c)?`<div class="form row" style="margin-top:10px"><label class="row sub"><input type="checkbox" data-id="${esc(id)}" data-f="excluded" ${r.excluded?'checked':''}> 이번 신고 대상에서 빼기</label><input data-id="${esc(id)}" data-f="exWhy" placeholder="뺀 이유 (필수)" value="${esc(r.exWhy)}"></div>`:''}</div>
+ <div class="card" style="margin-top:12px"><h2>메모 타임라인</h2>${canEdit(c)||isAdmin()?`<div class="form" style="display:flex;gap:8px;margin-top:10px"><input id="memoIn" placeholder="날짜별로 남길 메모"><button class="btn p" id="memoAdd">남기기</button></div>`:''}
+ <ul class="list" style="margin-top:8px">${M.map(m=>`<li><span>${esc(m.text)}</span><span class="sub">${esc(new Date(m.at).toLocaleDateString('ko-KR'))} · ${esc(m.by)}</span></li>`).join('')||'<li class="sub">메모가 없어요</li>'}</ul></div>
+ <div class="card" style="margin-top:12px"><h2>변경 이력</h2><ul class="list" style="margin-top:8px">${A.map(a=>`<li><span>${esc(a.field)}: ${esc(a.from)} → ${esc(a.to)}</span><span class="sub">${esc(new Date(a.at).toLocaleString('ko-KR'))} · ${esc(a.by)}</span></li>`).join('')||'<li class="sub">아직 없어요</li>'}</ul></div>`;
+ $('#drawer').classList.add('on');$('#drawer').dataset.id=id;
+ $('#dClose').onclick=()=>$('#drawer').classList.remove('on');
+ $('#memoAdd')&&($('#memoAdd').onclick=()=>{const t=$('#memoIn').value.trim();if(!t)return;API.addMemo({cid:id,text:t,by:S.me.name||S.me.email,at:Date.now()}).then(()=>{toast('메모를 남겼어요');if(DEMO)openDrawer(id)}).catch(()=>toast('저장하지 못했어요'))})};
+
+// ───────── 설정 ─────────
+V.settings=()=>{const ad=isAdmin(),dis=ad?'':'disabled';
+ return `<div class="top"><div><div class="sub">기준표는 관리자만 바꿀 수 있어요. 바꾸면 모든 화면에 바로 반영돼요.</div><h1>설정 · 기준표</h1></div></div>
+ <div class="card"><h2>나는 누구인가요?</h2><div class="sub" style="margin-top:4px">고객관리의 '담당자' 이름과 같아야 내 업체가 보여요.</div><div class="form row" style="margin-top:10px"><select id="meName" style="width:200px"><option value="">이름 고르기</option>${[...new Set([...S.staff.map(s=>s.name),...S.clients.map(c=>c.manager)].filter(Boolean))].sort().map(n=>`<option ${n==S.me.name?'selected':''}>${esc(n)}</option>`).join('')}</select><button class="btn p" id="meSave">저장</button><span class="sub">${esc(S.me.email)}${ad?' · 관리자':''}</span></div></div>
+ <div class="grid2"><div class="card"><h2>2부 수수료 기준표 (공급가액)</h2><table style="margin-top:10px"><tbody>${Object.entries(S.cfg.fee).map(([k,v])=>`<tr><td>${esc(k)}</td><td><input data-fee="${esc(k)}" value="${fmt(v)}" ${dis} style="width:120px;text-align:right"></td></tr>`).join('')}</tbody></table></div>
+ <div style="display:flex;flex-direction:column;gap:16px"><div class="card"><h2>진도 목표 (결재완료율)</h2><div class="form" style="margin-top:10px"><textarea id="tgIn" rows="4" ${dis}>${S.cfg.targets.map(([d,v])=>d+' '+v).join('\n')}</textarea></div><div class="sub">한 줄에 "날짜 퍼센트" (예: 2027-01-18 20)</div></div>
+ <div class="card"><h2>공휴일 · 입금 계좌</h2><div class="form" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"><textarea id="holIn" rows="4" ${dis}>${S.cfg.holidays.join('\n')}</textarea><input id="accIn" placeholder="별도 입금 계좌 (알림톡에 표시)" value="${esc(S.cfg.account)}" ${dis}></div></div>
+ ${ad?'<button class="btn p" id="cfgSave">기준표 저장</button>':''}</div></div>
+ <div class="card"><h2>최근 변경 이력 (중요 칸)</h2><ul class="list" style="margin-top:8px">${S.audit.slice(0,30).map(a=>`<li><span><b>${esc(cOf(a.cid)?.name||a.cid)}</b> · ${esc(a.field)}: ${esc(a.from)} → ${esc(a.to)}</span><span class="sub">${esc(new Date(a.at).toLocaleString('ko-KR'))} · ${esc(a.by)}</span></li>`).join('')||'<li class="sub">아직 없어요</li>'}</ul></div>`};
+after.settings=()=>{$('#meSave').onclick=()=>{const n=$('#meName').value;if(!n)return toast('이름을 골라 주세요');API.setName(n).then(()=>{toast('저장했어요');draw()}).catch(()=>toast('저장하지 못했어요'))};
+ $('#cfgSave')&&($('#cfgSave').onclick=()=>{const c=JSON.parse(JSON.stringify(S.cfg));document.querySelectorAll('[data-fee]').forEach(i=>c.fee[i.dataset.fee]=num(i.value));
+  c.targets=$('#tgIn').value.split('\n').map(l=>l.trim().split(/\s+/)).filter(a=>/^\d{4}-\d{2}-\d{2}$/.test(a[0])&&a[1]).map(a=>[a[0],num(a[1])]);
+  c.holidays=$('#holIn').value.split(/\s+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x));c.account=$('#accIn').value.trim();
+  API.saveCfg(c).then(()=>{if(DEMO){S.cfg=c;draw()}toast('기준표를 저장했어요');API.audit({cid:'기준표',field:'기준표',from:'',to:'수정',by:S.me.name||S.me.email,at:Date.now()})}).catch(()=>toast('저장하지 못했어요 · 권한을 확인해 주세요'))})};
+
+// ───────── 입력 저장 ─────────
+const saveField=(id,f,v)=>{const c=cOf(id);if(!canEdit(c)&&!(f=='mgr'&&isAdmin()))return toast('내 업체만 고칠 수 있어요');
+ const old=rowOf(id)[f];if(old===v)return;S.rows[id]=Object.assign({},S.rows[id],{[f]:v});
+ if(f=='stage'&&st({stage:v})>=7&&!rowOf(id).confirmed)S.rows[id].confirmed=true;
+ const patch={[f]:v};if(f=='stage'&&S.rows[id].confirmed)patch.confirmed=true;
+ if(f=='excluded'&&v&&!rowOf(id).exWhy){toast('뺀 이유를 꼭 적어 주세요')}
+ API.saveRow(id,patch).catch(()=>toast('저장하지 못했어요 · 연결이나 권한을 확인해 주세요'));
+ if(IMPORTANT.includes(f))API.audit({cid:id,field:f,from:String(old??''),to:String(v),by:S.me.name||S.me.email,at:Date.now()});
+ if(DEMO&&IMPORTANT.includes(f)){/* 가상 모드는 watch가 없어 바로 반영 */}};
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.id=='todoChk'){S.todo=t.checked;return draw()}if(t.id=='offChk'){S.showOff=t.checked;return draw()}if(t.id=='ownChk'){S.byOwner=t.checked;return draw()}
+ const id=t.dataset?.id,f=t.dataset?.f;if(!id||!f)return;let v=t.type=='checkbox'?t.checked:t.value;
+ if(['sale','buy','adj'].includes(f))v=t.value.trim()===''?'':num(t.value);
+ saveField(id,f,v);S.dirty=!!document.activeElement.closest?.('#main td, #drawer');if(!S.dirty)draw()});
+document.addEventListener('input',e=>{if(e.target.id=='qBox'){S.q=e.target.value;clearTimeout(S._qt);S._qt=setTimeout(()=>{draw();const q=$('#qBox');q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}});
+document.addEventListener('click',e=>{const t=e.target.closest('[data-mine],[data-cg],[data-mode],[data-open],[data-pick]');if(!t)return;
+ if(t.dataset.mine!=null){S.mine=t.dataset.mine=='1';draw()}else if(t.dataset.cg!=null){S.cg=+t.dataset.cg;draw()}else if(t.dataset.mode){S.mode=t.dataset.mode;draw()}
+ else if(t.dataset.pick){e.preventDefault();S.sel=t.dataset.pick;draw()}else if(t.dataset.open){e.preventDefault();openDrawer(t.dataset.open)}});
+document.addEventListener('click',e=>{if(e.target.id!='csvBtn')return;const T=listRows(),H=['NO','담당자','업체명','사업자등록번호','구분','유형','신고기간','개인카드 자료요청','식대공제','차량공제','자료수령','진행현황','매출세액','매입세액','납부(환급)세액','신고일자','2부 유형','공급가액','세액','합계','공급받는자','관리자 확인','경영지원 확인','특이사항'];
+ const q=v=>'"'+String(v??'').replace(/"/g,'""')+'"';const L=T.map((c,i)=>{const r=rowOf(c.id),s=c.type==='2부'?sup(r):'';return [i+1,c.manager,c.name,c.bizNo,c.type,c.entityType,r.period,r.card,r.meal?'O':'',r.car?'O':'',r.rec,r.stage,r.sale,r.buy,num(r.sale)-num(r.buy),r.date,r.feeType,s,s&&s/10,s&&s*1.1,r.recv,r.mgr?'O':'',r.ops?'O':'',r.memo].map(q).join(',')});
+ const b=new Blob(['﻿'+[H.map(q).join(','),...L].join('\n')],{type:'text/csv'});const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=`부가세신고리스트_${SEASON}_${today()}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),2000)});
+
+// ───────── 테마 · 시작 ─────────
+const setTheme=t=>{document.documentElement.dataset.theme=t;$('#themeBtn').textContent=t=='dark'?'라이트 모드':'다크 모드';try{localStorage.setItem('os_theme',t)}catch(e){}};
+setTheme((()=>{try{return localStorage.getItem('os_theme')}catch(e){}})()||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+$('#themeBtn').onclick=()=>setTheme(document.documentElement.dataset.theme=='dark'?'light':'dark');
+$('#outBtn').onclick=()=>API.signOut();
+$('#lgBtn').onclick=()=>{const em=$('#lgEmail').value.trim(),pw=$('#lgPw').value;if(!em||!pw)return($('#lgMsg').textContent='이메일과 비밀번호를 넣어 주세요');API.signIn(em,pw).catch(e=>$('#lgMsg').textContent='로그인 실패: '+e.message)};
+S.staff=[];
+API.start(me=>{S.me=me;$('#loginView').classList.add('hide');$('#appView').classList.remove('hide');$('#meBox').textContent=(me.name||'이름 미설정')+(me.admin?' · 관리자':'');
+ if(!me.name){location.hash='#settings';setTimeout(()=>toast('먼저 내 이름(고객관리의 담당자 이름)을 골라 주세요'),300)}
+ const fail=()=>toast('데이터를 읽지 못했어요 · Firebase 보안 규칙에 os_ 컬렉션 권한이 있는지 확인해 주세요');
+ API.watchClients((cl,staff)=>{S.clients=cl.map(c=>Object.assign({},c,{id:String(c.uid||c.id).replace(/\//g,'_'),no:c.id}));if(staff)S.staff=staff;draw()},fail);
+ API.watchRows(o=>{S.rows=o;draw()},fail);
+ API.watchCfg(c=>{if(c)S.cfg=Object.assign(JSON.parse(JSON.stringify(DEF_CFG)),c);draw()});
+ API.watchMemos(m=>{S.memos=m;if($('#drawer').classList.contains('on'))openDrawer($('#drawer').dataset.id);draw()});
+ API.watchAudit(a=>{S.audit=a;draw()});
+ route()},msg=>{$('#appView').classList.add('hide');$('#loginView').classList.remove('hide');if(msg)$('#lgMsg').textContent=msg});
+}
+</script>
+</body>
+</html>
