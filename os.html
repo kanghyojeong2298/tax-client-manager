@@ -53,6 +53,8 @@ td input[type=checkbox]{width:17px;height:17px;accent-color:var(--blue)}
 td :disabled{opacity:.55}
 .chip{display:inline-block;border-radius:99px;padding:1px 9px;font-size:12px;background:var(--soft);color:var(--blue);font-weight:600}
 .chip.y{background:var(--okB);color:var(--ok)}.chip.e{background:var(--badB);color:var(--bad)}.chip.w{background:var(--warnB);color:var(--warn)}.chip.n{background:var(--gray);color:var(--mute)}
+.bar{height:7px;background:var(--gray);border-radius:99px;overflow:hidden}.bar i{display:block;height:100%;background:var(--blue)}
+.drawer textarea,.drawer select,.drawer input{border:1px solid var(--line);border-radius:9px;padding:7px 9px;background:var(--card);width:100%}
 .chg{background:var(--chg)!important}
 .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:10px}
 .rc{border:1px solid var(--line);border-radius:12px;padding:12px;background:var(--card);display:flex;flex-direction:column;gap:6px}
@@ -86,7 +88,10 @@ td :disabled{opacity:.55}
   <a href="#home" data-v="home">홈 · 오늘 할 일</a>
   <a href="#vat" data-v="vat">부가세 신고리스트 <span class="badge" id="bVat"></span></a>
   <a href="#fee" data-v="fee">2부 수수료 청구 <span class="badge" id="bFee"></span></a>
-  <a href="#clients" data-v="clients">업체 (고객관리 연동)</a>
+  <a href="#req" data-v="req">자료요청 · 제출 현황</a>
+  <a href="#check" data-v="check">내년도 판정 · 감면</a>
+  <a href="#clients" data-v="clients">업체 · 이어받기 카드</a>
+  <a href="#import" data-v="import">데이터 가져오기</a>
   <a href="#settings" data-v="settings">설정 · 기준표</a>
   <a href="./index.html">↗ 고객관리 시스템</a>
   <div class="foot"><span id="meBox"></span><button id="themeBtn">다크 모드</button><button id="outBtn">로그아웃</button></div>
@@ -104,7 +109,8 @@ const STG=['미착수','작성중','피드백요청','피드백완료','수정�
 const REC=['미요청','요청','수령','미해당'],CARD=['','필요','요청완료','수령','불필요'],PAY=['CMS 출금','별도 입금'],RES=['','출금 예정','입금 대기','출금 완료','입금 확인','출금 실패','미입금'];
 const DEF_CFG={fee:{'구매대행':100000,'오픈마켓(5개이하)':150000,'오픈마켓(10개이하)':200000,'오픈마켓(20개이하)':250000,'쇼피':200000,'일반사업자':100000,'임대(1건)':50000,'임대(5건 이상)':100000,'임대(10건 이상)':200000,'매입만 있음':50000,'무실적':0},
  holidays:['2027-01-01','2027-02-06','2027-02-07','2027-02-08','2027-02-09','2027-03-01','2027-05-05','2027-05-13','2027-06-06','2027-08-15','2027-08-16','2027-09-14','2027-09-15','2027-09-16','2027-10-03','2027-10-04','2027-10-09','2027-10-11','2027-12-25','2027-12-27'],
- targets:[['2027-01-18',20],['2027-01-20',40],['2027-01-22',80],['2027-01-25',100]],account:''};
+ targets:[['2027-01-18',20],['2027-01-20',40],['2027-01-22',80],['2027-01-25',100]],account:'',uploadUrl:'',parcel:'',
+ rules:{year:2026,simple:104000000,simpleRent:48000000,startYears:5,book:{g1:[300000000,1500000000],g2:[150000000,750000000],g3:[75000000,500000000]}}};
 const IMPORTANT=['stage','feeType','adj','adjWhy','recv','pay','mgr','ops','res','excluded'];
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('ko-KR'),num=v=>Number(String(v).replace(/[^\d-]/g,''))||0;
@@ -119,7 +125,7 @@ const sched=()=>{const b=nextBiz(addD(Dt(DEADLINE),2));return{b,conf:addD(b,1),c
 
 // ───────── 상태 ─────────
 const DEMO=new URLSearchParams(location.search).has('demo');
-const S={me:null,clients:[],rows:{},cfg:JSON.parse(JSON.stringify(DEF_CFG)),memos:[],audit:[],view:'home',mine:true,todo:false,q:'',cg:0,mode:'table',sel:null,dirty:false,showOff:false,byOwner:false};
+const S={me:null,clients:[],rows:{},cards:{},reqs:{},portal:{},cfg:JSON.parse(JSON.stringify(DEF_CFG)),memos:[],audit:[],view:'home',mine:true,todo:false,q:'',cg:0,mode:'table',sel:null,dirty:false,showOff:false,byOwner:false};
 const cOf=id=>S.clients.find(c=>c.id==id);
 const rowOf=id=>Object.assign({stage:'미착수',rec:'미요청',card:'',meal:false,car:false,sale:0,buy:0,info:false,date:'',slip:false,rep:false,paid:false,flow:false,memo:'',confirmed:false,excluded:false,exWhy:'',feeType:'',adj:'',adjWhy:'',recv:'',rel:'',mgr:false,ops:false,pay:'CMS 출금',sent:false,res:''},S.rows[id]||{});
 const st=r=>STG.indexOf(r.stage)+1;
@@ -133,7 +139,8 @@ const targetNow=()=>{let p=0;for(const [d,v] of S.cfg.targets||[])if(d<=today())
 const API=(()=>{
  if(DEMO){
   const K='os_demo_v1';let L;try{L=JSON.parse(localStorage.getItem(K))||{}}catch(e){L={}}
-  L.rows=L.rows||{};L.memos=L.memos||[];L.audit=L.audit||[];L.cfg=L.cfg||null;
+  L.rows=L.rows||{};L.memos=L.memos||[];L.audit=L.audit||[];L.cfg=L.cfg||null;L.reqs=L.reqs||{};L.portal=L.portal||{};
+  L.cards=L.cards||{'1-1':{grp:'1군 (도소매·농업·부동산매매 등)',book:'간편장부',staff:0,channels:['스마트스토어','쿠팡'],h1:62000000,h2:71000000,startYear:2022,startRate:100,cardFrom:'2026-05',vehicles:'모닝 경차',tedge:'미가입'},'1-2':{staff:3,channels:['오픈마켓','자사몰·PG'],empYear:2025,empN:4,vehicles:'스타리아 9인승이상\n그랜저 승용',loan:'있음',stock:'있음'},'1-3':{grp:'2군 (제조·음식·숙박·건설 등)',staff:2,h1:58000000,h2:55000000,startYear:2021,startRate:50,vehicles:''},'1-6':{grp:'3군 (서비스·임대·전문직 등)',book:'복식부기',prevRev:540000000,staff:1,startYear:2023,startRate:100,channels:['오프라인 카드매출']},'2-7':{channels:['해외플랫폼','수출'],staff:0,vehicles:''}};
   const save=()=>{try{localStorage.setItem(K,JSON.stringify(L))}catch(e){}};
   const names=['하늘상점','바다물산','숲속카페','달빛스튜디오','꽃길플라워','새벽베이커리','별빛글로벌','구름트레이드','해솔마켓','미래상사','초록농장','다온리빙','한빛면세학원','소나무약국'];
   const CL=names.map((n,i)=>({id:(i<6||i>11?'1-':'2-')+(i+1),name:'(가상) '+n,bizNo:(101+i)+'-**-*'+String(i+1).padStart(4,'0'),type:i<6||i>11?'1부':'2부',entityType:['개인','법인','간이','개인','개인','성실개인','개인','법인','개인','법인','개인','개인','개인','개인'][i],taxType:i>=12?'면세신고대상':'부가세신고대상',status:i==11?'해임':'활성',manager:['담당자A','담당자B','담당자A','담당자C','','담당자A','담당자B','담당자A','담당자C','담당자A','담당자B','담당자A','담당자C','담당자A'][i],ownerName:'(가상) 대표'+(i+1),fee:[150000,250000,90000,100000,100000,150000,50000,200000,100000,150000,50000,100000,120000,100000][i]}));
@@ -144,6 +151,12 @@ const API=(()=>{
    saveCfg(c){L.cfg=c;save();return Promise.resolve()},
    addMemo(m){L.memos.unshift(m);save();return Promise.resolve()},
    audit(a){L.audit.unshift(a);L.audit=L.audit.slice(0,300);save()},
+   watchCards(cb){cb(L.cards)},watchReqs(cb){cb(L.reqs)},watchPortal(cb){cb(L.portal)},
+   saveCard(id,p){L.cards[id]=Object.assign({},L.cards[id],p);save();return Promise.resolve()},
+   saveCards(m){for(const id in m)L.cards[id]=Object.assign({},L.cards[id],m[id]);save();return Promise.resolve()},
+   saveReq(id,p){L.reqs[id]=Object.assign({},L.reqs[id],p);save();return Promise.resolve()},
+   setPortal(id,d){L.portal[id]=d;save();return Promise.resolve()},
+   updPortal(id,p){L.portal[id]=Object.assign({},L.portal[id],p);save();return Promise.resolve()},
    setName(n){S.me.name=n;return Promise.resolve()},signIn(){},signOut(){localStorage.removeItem(K);location.reload()}};
  }
  const cfgFb={apiKey:"AIzaSyCPdxdTLXqhZu_znLD34UomAhUhq98mE90",authDomain:"taxclientmanager.firebaseapp.com",projectId:"taxclientmanager",storageBucket:"taxclientmanager.firebasestorage.app",messagingSenderId:"999618365533",appId:"1:999618365533:web:2a93da71d14fbc5d8025b4"};
@@ -175,20 +188,28 @@ const API=(()=>{
   saveCfg(c){return db.collection('os_config').doc('main').set(c)},
   addMemo(m){return db.collection('os_memos').add(m)},
   audit(a){db.collection('os_audit').add(a).catch(()=>{})},
+  watchCards(cb,err){return db.collection('os_cards').onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
+  watchReqs(cb,err){return db.collection('os_req').onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
+  watchPortal(cb,err){return db.collection('os_portal').onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
+  saveCard(id,p){return db.collection('os_cards').doc(id).set(Object.assign({},p,{updatedAt:Date.now(),updatedBy:S.me.email}),{merge:true})},
+  async saveCards(m){const ids=Object.keys(m);for(let i=0;i<ids.length;i+=400){const b=db.batch();ids.slice(i,i+400).forEach(id=>b.set(db.collection('os_cards').doc(id),Object.assign({},m[id],{updatedAt:Date.now(),updatedBy:S.me.email}),{merge:true}));await b.commit()}},
+  saveReq(id,p){return db.collection('os_req').doc(id).set(p,{merge:true})},
+  setPortal(id,d){return db.collection('os_portal').doc(id).set(d)},
+  updPortal(id,p){return db.collection('os_portal').doc(id).update(p)},
   setName(n){return db.collection('os_users').doc(S.me.uid).set({name:n,email:S.me.email},{merge:true}).then(()=>{S.me.name=n})}};
 })();
 
 // ───────── 화면 공통 ─────────
 const V={};
-const draw=()=>{if(S.dirty)return;document.querySelectorAll('.side a[data-v]').forEach(a=>a.classList.toggle('on',a.dataset.v==S.view));
- const T=vatTargets(),mine=T.filter(c=>c.manager==S.me?.name);$('#bVat').textContent=(S.mine?mine:T).length;$('#bFee').textContent=T.filter(c=>c.type==='2부').length;
+const draw=()=>{if(S.dirty)return;if(!DEMO&&!S.loaded){$('#main').innerHTML='<div class="card"><h2>고객관리 시스템에서 업체를 불러오는 중이에요…</h2><div class="sub" style="margin-top:6px">업체가 많으면 몇 초 걸려요. 30초가 지나도 그대로면 새로고침해 주세요.</div></div>';return}document.querySelectorAll('.side a[data-v]').forEach(a=>a.classList.toggle('on',a.dataset.v==S.view));
+ const T=vatTargets(),mine=T.filter(c=>c.manager==S.me?.name||c.sub==S.me?.name);$('#bVat').textContent=(S.mine&&S.me?.name?mine:T).length;$('#bFee').textContent=T.filter(c=>c.type==='2부').length;
  $('#main').innerHTML=(DEMO?'<div class="demo">가상 데이터 모드예요. 실제 고객관리 데이터와 연결되지 않고, 이 브라우저에만 저장돼요.</div>':'')+(V[S.view]||V.home)();after[S.view]&&after[S.view]()};
 const after={};
 const route=()=>{S.view=(location.hash||'#home').slice(1);if(!V[S.view])S.view='home';S.dirty=false;draw()};
 addEventListener('hashchange',route);
 document.addEventListener('focusout',()=>{setTimeout(()=>{if(S.dirty&&!document.activeElement.closest?.('#main td, #drawer')){S.dirty=false;draw()}},0)});
 const listRows=(fee)=>{let T=vatTargets();if(fee)T=T.filter(c=>c.type==='2부');
- if(S.mine)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
+ if(S.mine&&S.me.name)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
  if(S.q){const q=S.q.toLowerCase();T=T.filter(c=>[c.name,c.bizNo,c.ownerName,rowOf(c.id).memo].join(' ').toLowerCase().includes(q))}
  if(S.todo)T=T.filter(c=>st(rowOf(c.id))<10);
  return T.sort((a,b)=>st(rowOf(a.id))-st(rowOf(b.id))||String(a.name).localeCompare(b.name,'ko'))};
@@ -204,6 +225,7 @@ V.home=()=>{const T=vatTargets(),my=T.filter(c=>c.manager==S.me.name),R=c=>rowOf
  <div class="card"><h2>내 진도</h2><div class="kpis" style="margin-top:10px">${[['내 대상',a.n],['자료수령',a.rec],['결재올림↑',a.up],['결재완료',a.ok],['신고완료',a.done]].map(([x,y])=>`<div class="kpi"><span>${x}</span><b>${y}</b></div>`).join('')}<div class="kpi ${a.pct<tg?'warn':''}"><span>결재완료율 · 오늘 목표 ${tg}%</span><b>${a.pct}%</b></div></div>${a.pct<tg?'<div class="sub" style="margin-top:8px;color:var(--warn)">⚠ 오늘 목표보다 낮아요</div>':''}</div>
  <div class="grid2"><div class="card"><h2>오늘 할 일 · 체크포인트</h2><ul class="list" style="margin-top:6px">${todo.slice(0,40).map(([c,t,cl])=>`<li><a href="#vat" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a><span class="chip ${cl}">${esc(t)}</span></li>`).join('')||'<li class="sub">할 일이 없어요</li>'}</ul></div>
  <div style="display:flex;flex-direction:column;gap:16px"><div class="card"><h2>지점 전체</h2><div class="kpis" style="margin-top:10px">${[['대상',b.n],['결재완료',b.ok],['신고완료',b.done],['결재완료율',b.pct+'%']].map(([x,y])=>`<div class="kpi"><span>${x}</span><b>${y}</b></div>`).join('')}</div></div>
+ <div class="card"><h2>내 업체 체크포인트</h2><div class="sub" style="margin-top:6px">판정 경고 ${my.filter(c=>judge(c).some(j=>j[0]!='n')).length}곳 · <a href="#check">판정 보기</a> · 부가세 자료요청 링크 안 만든 곳 ${seasonTargets(SEASONS[0]).filter(c=>c.manager==S.me.name&&!portalOf(SEASONS[0],c)).length}곳 · <a href="#req">자료요청 보기</a></div></div>
  <div class="card"><h2>2부 수수료 일정</h2><div class="sub" style="margin-top:6px">청구 ${kd(s.b)} · 고객 확인 ${kd(s.conf)}까지 · CMS 출금 ${kd(s.c)}</div>${adm.length?`<div style="margin-top:8px"><span class="chip w">관리자 확인 대기 ${adm.length}건</span> <a href="#fee">청구 화면으로</a></div>`:''}</div>
  ${noMgr.length?`<div class="card"><h2>담당자 미지정 ${noMgr.length}곳</h2><div class="sub" style="margin-top:6px">고객관리 시스템에서 담당자를 지정하면 여기서 바로 반영돼요.</div><div class="sub" style="margin-top:6px">${noMgr.slice(0,8).map(c=>esc(c.name)).join(' · ')}${noMgr.length>8?' 외':''}</div></div>`:''}</div></div>`};
 
@@ -258,10 +280,11 @@ const openDrawer=id=>{const c=cOf(id);if(!c)return;const r=rowOf(id),M=S.memos.f
  <div class="sub" style="margin-top:4px">${esc(c.bizNo)} · ${esc(c.type)} · ${esc(c.entityType)} · 담당 ${esc(c.manager||'미지정')} · 대표 ${esc(c.ownerName)}</div>
  <div class="card" style="margin-top:12px"><h2>${SEASON_NAME}</h2><div class="sub" style="margin-top:6px">진행 ${esc(r.stage)} · 자료 ${esc(r.rec)}${c.type==='2부'?' · 2부 '+esc(r.feeType||'유형 미정')+' '+fmt(sup(r))+'원':''}</div>
  ${canEdit(c)?`<div class="form row" style="margin-top:10px"><label class="row sub"><input type="checkbox" data-id="${esc(id)}" data-f="excluded" ${r.excluded?'checked':''}> 이번 신고 대상에서 빼기</label><input data-id="${esc(id)}" data-f="exWhy" placeholder="뺀 이유 (필수)" value="${esc(r.exWhy)}"></div>`:''}</div>
+ ${cardHtml(c)}
  <div class="card" style="margin-top:12px"><h2>메모 타임라인</h2>${canEdit(c)||isAdmin()?`<div class="form" style="display:flex;gap:8px;margin-top:10px"><input id="memoIn" placeholder="날짜별로 남길 메모"><button class="btn p" id="memoAdd">남기기</button></div>`:''}
  <ul class="list" style="margin-top:8px">${M.map(m=>`<li><span>${esc(m.text)}</span><span class="sub">${esc(new Date(m.at).toLocaleDateString('ko-KR'))} · ${esc(m.by)}</span></li>`).join('')||'<li class="sub">메모가 없어요</li>'}</ul></div>
  <div class="card" style="margin-top:12px"><h2>변경 이력</h2><ul class="list" style="margin-top:8px">${A.map(a=>`<li><span>${esc(a.field)}: ${esc(a.from)} → ${esc(a.to)}</span><span class="sub">${esc(new Date(a.at).toLocaleString('ko-KR'))} · ${esc(a.by)}</span></li>`).join('')||'<li class="sub">아직 없어요</li>'}</ul></div>`;
- $('#drawer').classList.add('on');$('#drawer').dataset.id=id;
+ $('#drawer').classList.add('on');$('#drawer').dataset.id=id;$('#drawer').dataset.kind='client';
  $('#dClose').onclick=()=>$('#drawer').classList.remove('on');
  $('#memoAdd')&&($('#memoAdd').onclick=()=>{const t=$('#memoIn').value.trim();if(!t)return;API.addMemo({cid:id,text:t,by:S.me.name||S.me.email,at:Date.now()}).then(()=>{toast('메모를 남겼어요');if(DEMO)openDrawer(id)}).catch(()=>toast('저장하지 못했어요'))})};
 
@@ -272,13 +295,241 @@ V.settings=()=>{const ad=isAdmin(),dis=ad?'':'disabled';
  <div class="grid2"><div class="card"><h2>2부 수수료 기준표 (공급가액)</h2><table style="margin-top:10px"><tbody>${Object.entries(S.cfg.fee).map(([k,v])=>`<tr><td>${esc(k)}</td><td><input data-fee="${esc(k)}" value="${fmt(v)}" ${dis} style="width:120px;text-align:right"></td></tr>`).join('')}</tbody></table></div>
  <div style="display:flex;flex-direction:column;gap:16px"><div class="card"><h2>진도 목표 (결재완료율)</h2><div class="form" style="margin-top:10px"><textarea id="tgIn" rows="4" ${dis}>${S.cfg.targets.map(([d,v])=>d+' '+v).join('\n')}</textarea></div><div class="sub">한 줄에 "날짜 퍼센트" (예: 2027-01-18 20)</div></div>
  <div class="card"><h2>공휴일 · 입금 계좌</h2><div class="form" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"><textarea id="holIn" rows="4" ${dis}>${S.cfg.holidays.join('\n')}</textarea><input id="accIn" placeholder="별도 입금 계좌 (알림톡에 표시)" value="${esc(S.cfg.account)}" ${dis}></div></div>
+ <div class="card"><h2>판정 기준 (현행 세법 · 관리자 확인)</h2><div class="form" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['rYear','판정 귀속연도',(S.cfg.rules||DEF_CFG.rules).year],['rSimple','간이과세 기준 (공급대가)',(S.cfg.rules||DEF_CFG.rules).simple],['rSimpleRent','간이 기준 · 부동산임대',(S.cfg.rules||DEF_CFG.rules).simpleRent],['rStartY','창업감면 기간 (년)',(S.cfg.rules||DEF_CFG.rules).startYears],...['g1','g2','g3'].flatMap((g,i)=>[[`r${g}a`,`${i+1}군 복식부기 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][0]],[`r${g}b`,`${i+1}군 성실신고 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][1]]])].map(([id,l,v])=>`<label class="sub" style="display:flex;flex-direction:column;gap:4px">${l}<input id="${id}" value="${fmt(v)}" ${dis}></label>`).join('')}</div></div>
+ <div class="card"><h2>고객 자료 올리기</h2><div class="form" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"><input id="upIn" placeholder="파일 올리기 주소 (구글 Apps Script 웹 앱 URL)" value="${esc(S.cfg.uploadUrl||'')}" ${dis}><textarea id="parcelIn" rows="2" placeholder="종이 자료가 많을 때 택배 안내 (주소 · 받는 사람)" ${dis}>${esc(S.cfg.parcel||'')}</textarea></div><div class="sub" style="margin-top:6px">링크를 만들 때의 값이 링크에 들어가요</div></div>
  ${ad?'<button class="btn p" id="cfgSave">기준표 저장</button>':''}</div></div>
  <div class="card"><h2>최근 변경 이력 (중요 칸)</h2><ul class="list" style="margin-top:8px">${S.audit.slice(0,30).map(a=>`<li><span><b>${esc(cOf(a.cid)?.name||a.cid)}</b> · ${esc(a.field)}: ${esc(a.from)} → ${esc(a.to)}</span><span class="sub">${esc(new Date(a.at).toLocaleString('ko-KR'))} · ${esc(a.by)}</span></li>`).join('')||'<li class="sub">아직 없어요</li>'}</ul></div>`};
 after.settings=()=>{$('#meSave').onclick=()=>{const n=$('#meName').value;if(!n)return toast('이름을 골라 주세요');API.setName(n).then(()=>{toast('저장했어요');draw()}).catch(()=>toast('저장하지 못했어요'))};
  $('#cfgSave')&&($('#cfgSave').onclick=()=>{const c=JSON.parse(JSON.stringify(S.cfg));document.querySelectorAll('[data-fee]').forEach(i=>c.fee[i.dataset.fee]=num(i.value));
   c.targets=$('#tgIn').value.split('\n').map(l=>l.trim().split(/\s+/)).filter(a=>/^\d{4}-\d{2}-\d{2}$/.test(a[0])&&a[1]).map(a=>[a[0],num(a[1])]);
-  c.holidays=$('#holIn').value.split(/\s+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x));c.account=$('#accIn').value.trim();
+  c.holidays=$('#holIn').value.split(/\s+/).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x));c.account=$('#accIn').value.trim();c.uploadUrl=$('#upIn').value.trim();c.parcel=$('#parcelIn').value.trim();
+  c.rules={year:num($('#rYear').value),simple:num($('#rSimple').value),simpleRent:num($('#rSimpleRent').value),startYears:num($('#rStartY').value),book:{g1:[num($('#rg1a').value),num($('#rg1b').value)],g2:[num($('#rg2a').value),num($('#rg2b').value)],g3:[num($('#rg3a').value),num($('#rg3b').value)]}};
   API.saveCfg(c).then(()=>{if(DEMO){S.cfg=c;draw()}toast('기준표를 저장했어요');API.audit({cid:'기준표',field:'기준표',from:'',to:'수정',by:S.me.name||S.me.email,at:Date.now()})}).catch(()=>toast('저장하지 못했어요 · 권한을 확인해 주세요'))})};
+
+// ───────── 이어받기 카드 · 내년도 판정 · 자료요청 ─────────
+const SEASONS=[
+ {k:'2026-2vat',tax:'vat',name:'26년 2기 부가세 확정',due:'2027-01-25',docDue:'2027-01-15'},
+ {k:'2026-corp',tax:'corp',name:'26년 귀속 법인세',due:'2027-03-31',docDue:'2027-02-20'},
+ {k:'2026-inc',tax:'inc',name:'26년 귀속 종합소득세',due:'2027-05-31',docDue:'2027-04-24'}];
+const isCorp=c=>/법인/.test(c.entityType||'');
+const seasonTargets=s=>S.clients.filter(c=>c.status==='활성'&&(s.tax=='vat'?c.taxType!=='면세신고대상':s.tax=='corp'?isCorp(c):!isCorp(c)));
+const CHANNELS=['오픈마켓','스마트스토어','쿠팡','자사몰·PG','해외플랫폼','구매대행','수출','임대','앱(구글·애플)','유튜브·광고수익','오프라인 카드매출','현금매출'];
+const GN=['기본 · 과세','공제 설정','매출 · 감면','청구 · 연락'];
+const CF=[
+ [0,'indCode','업종코드','text'],
+ [0,'grp','업종군 (장부 판정용)','sel',['','1군 (도소매·농업·부동산매매 등)','2군 (제조·음식·숙박·건설 등)','3군 (서비스·임대·전문직 등)']],
+ [0,'book','올해 장부유형','sel',['','간편장부','복식부기','성실신고']],
+ [1,'staff','직원 수 (원천세 인원)','num'],
+ [1,'tedge','T엣지 가입','sel',['','가입','미가입']],
+ [1,'cards','등록 사업용 카드 (메모)','text'],
+ [1,'cardFrom','카드 첫 조회월 (예: 2026-05)','text'],
+ [1,'vehicles','차량 (한 줄에 한 대 · 끝에 경차/9인승이상/화물/승용)','area'],
+ [1,'loan','사업용 대출','sel',['','있음','없음']],
+ [1,'stock','재고','sel',['','있음','없음']],
+ [1,'rent','임차 사업장','sel',['','있음','없음']],
+ [2,'channels','매출 채널','multi',CHANNELS],
+ [2,'h1','올해 상반기 매출 (공급가액)','num'],
+ [2,'h2','올해 하반기 매출 (공급가액)','num'],
+ [2,'prevRev','작년 수입금액','num'],
+ [2,'startYear','창업감면 시작 과세연도','num'],
+ [2,'startRate','창업감면율 (%)','num'],
+ [2,'smeRate','중소기업특별세액감면율 (%)','num'],
+ [2,'empYear','통합고용세액공제 받은 연도','num'],
+ [2,'empN','공제받을 때 상시근로자 수','num'],
+ [3,'ctMain','알림톡 대표 연락처','text'],
+ [3,'ctWork','알림톡 실무자 연락처','text'],
+ [3,'remind','자료 리마인드','sel',['','받음','끔']]];
+const CARD_IMPORTANT=['book','staff','startYear','startRate','smeRate','empYear'];
+const cardOf=id=>S.cards[id]||{};
+const nv=v=>v===''||v==null?null:num(v);
+const vehOf=k=>String(k.vehicles||'').split('\n').map(x=>x.trim()).filter(Boolean);
+const ym=s=>{const m=String(s||'').match(/(\d{4})\D?(\d{1,2})/);return m?m[1]+'-'+m[2].padStart(2,'0'):''};
+
+// 내년도 판정 (기준은 설정 · 기준표에서 관리자가 수정)
+const judge=c=>{const k=cardOf(c.id),R=S.cfg.rules||DEF_CFG.rules,y=num(R.year)||2026,out=[];
+ const rev=(nv(k.h1)||0)+(nv(k.h2)||0)||nv(k.prevRev)||0,gi=['1군','2군','3군'].findIndex(g=>String(k.grp||'').startsWith(g));
+ let next='';
+ if(!isCorp(c)){
+  if(gi>=0&&rev){const [dbl,sin]=R.book['g'+(gi+1)];next=rev>=sin?'성실신고':rev>=dbl?'복식부기':'간편장부';
+   if(next=='성실신고'&&k.book!='성실신고')out.push(['e','성실신고 진입 예상']);
+   else if(next=='복식부기'&&k.book=='간편장부')out.push(['w','내년 복식부기 전환']);
+   else out.push(['n','내년 장부: '+next])}
+  else if(rev&&gi<0)out.push(['n','업종군을 넣으면 장부유형 판정']);
+  const lim=(k.channels||[]).includes('임대')?R.simpleRent:R.simple,sup=Math.round(rev*1.1);
+  if(rev&&c.entityType=='간이'&&sup>=lim)out.push(['w','간이→일반 전환 예고 (7월 1일)']);
+  if(rev&&c.entityType!='간이'&&!/성실/.test(c.entityType||'')&&sup<lim)out.push(['n','간이 전환 가능 (배제 업종 확인)'])}
+ const sy=nv(k.startYear);if(sy){const end=sy+(num(R.startYears)||5)-1;
+  if(y<end)out.push(['n',`창업감면 ${end-y}년 남음 (~${end})`]);
+  else if(y==end)out.push(['w','창업감면 마지막 연도 → 다음 감면 검토']);
+  else out.push(nv(k.smeRate)?['n',`중특 ${k.smeRate}% 적용 중`]:['w',`창업감면 종료(${end}) → 중특 검토`]);
+  if(!isCorp(c)&&(y==end-1||y==end))out.push(['w','법인전환 검토'])}
+ if(!isCorp(c)&&next=='성실신고'&&!out.some(o=>o[1]=='법인전환 검토'))out.push(['w','법인전환 검토']);
+ const ey=nv(k.empYear);if(ey&&y<=ey+2){const s=nv(k.staff),n=nv(k.empN);out.push(s!=null&&n!=null&&s<n?['e',`고용 감소 → 추징 위험 (사후관리 ~${ey+2})`]:['n',`고용공제 사후관리 중 (~${ey+2})`])}
+ const s=nv(k.staff);if(s!=null)out.push(s>0?['n',`직원 ${s}명 → 직원 식대 공제 검토`]:['n','1인 → 대표자 식대 불공제']);
+ const car=vehOf(k).filter(v=>/승용/.test(v)).length;if(car)out.push(['n',`승용차 ${car}대 → 매입세액 불공제`]);
+ const gap=cardGap(c);if(gap)out.push(['w',gap]);
+ return out};
+const cardGap=c=>{const k=cardOf(c.id),from=ym(k.cardFrom),open=ym(c.bizRegDate);if(!from)return '';
+ const yr=String((num((S.cfg.rules||{}).year)||2026)),start=open&&open>yr+'-01'?open:yr+'-01';
+ if(from<=start)return '';const [fy,fm]=from.split('-').map(Number),pm=fm==1?`${fy-1}-12`:`${fy}-${String(fm-1).padStart(2,'0')}`;
+ return `카드 ${start}~${pm} 내역 요청 필요`};
+
+// 자료요청 항목 (w = 넣는 조건)
+const REQ={
+ vat:[['vat_card','홈택스에 등록 안 된 사업용 카드 사용내역','all','xls'],['vat_paper','종이 세금계산서 · 계산서','all','any'],['vat_cash','현금매출 내역 (현금영수증 안 한 것)','all','any'],
+  ['vat_open','오픈마켓 정산(매출) 엑셀','ch:오픈마켓|스마트스토어|쿠팡','xls'],['vat_pg','자사몰 · PG 매출 엑셀','ch:자사몰·PG','xls'],['vat_global','해외 플랫폼 정산서 · 입금증(페이오니아 등)','ch:해외플랫폼','any'],
+  ['vat_export','수출신고필증 · 외화입금증명서','ch:수출','any'],['vat_buy','구매대행 사이트별 부가세 자료','ch:구매대행','xls'],['vat_app','구글 · 애플 정산서','ch:앱(구글·애플)','any'],
+  ['vat_yt','유튜브(애드센스) · 광고 수익 정산서','ch:유튜브·광고수익','any'],['vat_rent','월별 임대현황 · 바뀐 임대차계약서','ch:임대','any'],
+  ['vat_meal','직원 식대 영수증','staff','any'],['vat_car','차량 주유 · 수리 영수증','vehicle','any'],['vat_gap','카드 조회가 비는 기간의 사용내역','gap','xls']],
+ corp:[['c_bank','법인 통장 거래내역 (모든 계좌)','all','xls'],['c_card','법인카드 사용내역','all','xls'],['c_loan','대출 잔액 · 이자 납입 증명서','loan','any'],['c_stock','기말 재고 현황','stock','xls'],
+  ['c_asset','고정자산 취득 · 처분 서류 (차량 · 비품 등)','all','any'],['c_car','차량 운행일지 · 보험 · 리스 계약서','vehicle','any'],['c_rent','사무실 임대차계약서 (새 계약 · 변경분)','rent','any'],
+  ['c_ins','보험료 납입 증명','all','any'],['c_pension','퇴직연금 납입 내역','staff','any'],['c_ar','매출채권 · 미수금 잔액','all','xls'],['c_ap','매입채무 · 미지급금 잔액','all','xls'],
+  ['c_loanto','가지급금 · 가수금 내역','all','any'],['c_share','주주 변동 내역 (양도 · 증자)','all','any'],['c_grant','정부지원금 · 보조금 내역','all','any'],['c_lab','연구소 · 전담부서 인정서','all','any'],
+  ['c_don','기부금 영수증','all','any'],['c_ent','접대비 관련 증빙','all','any'],['c_fx','외화 예금 · 채권 · 채무 내역','ch:수출|해외플랫폼','any'],['c_inv','유가증권 · 투자 내역','all','any'],
+  ['c_bad','회수할 수 없는 채권 자료','all','any'],['c_sal','급여대장 (원천세 신고와 다른 경우)','staff','xls'],['c_etc','기타 특이사항 (소송 · 큰 계약 등)','all','any']],
+ inc:[['i_bank','사업용 통장 거래내역','double','xls'],['i_rcpt','카드 외 경비 영수증 (간이영수증 등)','all','img'],['i_loan','사업용 대출 이자 납입 증명서','loan','any'],['i_car','차량 보험 · 리스 · 운행일지','vehicle','any'],
+  ['i_stock','기말 재고 현황','stock','xls'],['i_asset','고정자산 취득 서류','all','any'],['i_rent','임대차계약서 (새 계약 · 변경분)','rent','any'],['i_4ins','대표자 4대보험 납부내역','all','any'],
+  ['i_yellow','노란우산공제 납입 증명','all','any'],['i_pen','연금저축 · IRP 납입 증명','all','any'],['i_don','기부금 영수증','all','any'],['i_other','다른 소득 자료 (근로 · 이자 · 배당 · 연금)','all','any'],
+  ['i_family','부양가족 변동 (결혼 · 출생 등)','all','any'],['i_wed','경조사비 증빙 (청첩장 · 부고장)','all','img'],['i_grant','정부지원금 수령 내역','all','any'],['i_sal','직원 급여 · 퇴직금 자료','staff','any'],['i_etc','기타 특이사항','all','any']]};
+const condOk=(w,c,k)=>{ // [넣음?, 고른 이유]
+ if(w=='all')return [true,'모든 업체 공통 항목'];
+ if(w.startsWith('ch:')){const ch=k.channels;if(!ch||!ch.length)return [true,'매출 채널 정보가 없어 일단 넣었어요'];const hit=w.slice(3).split('|').filter(x=>ch.includes(x));return hit.length?[true,'매출 채널에 '+hit.join('·')]:[false,'매출 채널에 없어요']}
+ if(w=='staff'){const s=nv(k.staff);return s==null?[true,'직원 수 정보가 없어 일단 넣었어요']:s>0?[true,`직원 ${s}명`]:[false,'직원이 없어요']}
+ if(w=='vehicle'){const v=vehOf(k);return v.length?[true,'등록 차량 '+v.length+'대']:k.vehicles===''?[false,'등록 차량이 없어요']:[true,'차량 정보가 없어 일단 넣었어요']}
+ if(['loan','stock','rent'].includes(w)){const v=k[w];return v=='있음'?[true,'이어받기 카드에 있음']:v=='없음'?[false,'이어받기 카드에 없음']:[true,'정보가 없어 일단 넣었어요']}
+ if(w=='double'){if(k.tedge=='가입')return [false,'T엣지 가입자 (통장 자동 수집)'];return k.book=='간편장부'?[false,'간편장부 대상자']:[true,k.book?k.book+' 대상':'장부유형 정보가 없어 일단 넣었어요']}
+ if(w=='gap'){const g=cardGap(c);return g?[true,g]:[false,'카드 조회 공백이 없어요']}
+ return [true,'']};
+const reqId=(s,c)=>s.k+'__'+c.id;
+const reqItems=(s,c)=>{const k=cardOf(c.id),cus=S.reqs[reqId(s,c)]||{},drop=cus.drop||{},list=[],off=[];
+ for(const [key,l,w,acc] of REQ[s.tax]){let [ok,why]=condOk(w,c,k);if(drop[key]){ok=false;why='담당자가 뺌: '+drop[key]}else if(cus.force&&cus.force[key]){ok=true;why='담당자가 넣음: '+cus.force[key]}
+  const ask=key=='vat_car'||key=='c_car'||key=='i_car'?(vehOf(k).length?`이어받기 카드에는 차량 ${vehOf(k).length}대가 있어요. 처분하셨나요? (처분했다면 매각 계약서가 필요해요)`:''):key.endsWith('loan')&&k.loan=='있음'?'작년엔 사업용 대출이 있었어요. 다 갚으셨나요?':key.endsWith('meal')&&nv(k.staff)>0?`직원이 ${k.staff}명 있어요. 직원 식대가 정말 없었나요?`:'';
+  (ok?list:off).push({k:key,l,why,acc,ask})}
+ (cus.add||[]).forEach(a=>list.push({k:a.k,l:a.l,why:'담당자가 넣음: '+(a.why||''),acc:'any',ask:''}));
+ return {list,off}};
+const portalOf=(s,c)=>{const r=S.reqs[reqId(s,c)];return r&&r.doc?S.portal[r.doc]:null};
+const progOf=p=>{if(!p)return null;const n=p.items.length,a=p.answers||{},d=p.items.filter(i=>a[i.k]&&a[i.k].st).length,q=p.items.filter(i=>a[i.k]&&a[i.k].st=='q').length,no=p.items.filter(i=>a[i.k]&&a[i.k].st=='no'&&i.ask).length;return{n,d,q,no,pct:n?Math.round(d/n*100):0,done:!!p.doneAt}};
+const bar=p=>`<span class="bar" style="width:90px;display:inline-block;vertical-align:middle"><i style="width:${p}%"></i></span> ${p}%`;
+const hex=async s=>[...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)))].map(b=>b.toString(16).padStart(2,'0')).join('');
+const newToken=()=>{const a=new Uint8Array(16);crypto.getRandomValues(a);return btoa(String.fromCharCode(...a)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const tail5=c=>String(c.bizNo||'').replace(/\D/g,'').slice(-5);
+const portalUrl=t=>location.origin+location.pathname.replace(/[^/]*$/,'')+'submit.html'+(DEMO?'?demo':'')+'#t='+t;
+S.rs=S.rs||0;S.rsel=null;S.cg2=0;S.warnOnly=false;
+
+V.req=()=>{const s=SEASONS[S.rs];let T=seasonTargets(s);if(S.mine&&S.me.name)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
+ if(S.q){const q=S.q.toLowerCase();T=T.filter(c=>[c.name,c.bizNo,c.ownerName].join(' ').toLowerCase().includes(q))}
+ const rows=T.map(c=>({c,p:progOf(portalOf(s,c)),r:S.reqs[reqId(s,c)]||{}}));
+ rows.sort((a,b)=>(a.p?a.p.done?2:1:0)-(b.p?b.p.done?2:1:0)||(a.p?a.p.pct:0)-(b.p?b.p.pct:0)||String(a.c.name).localeCompare(b.c.name,'ko'));
+ const nl=rows.filter(x=>!x.p).length,ip=rows.filter(x=>x.p&&!x.p.done).length,dn=rows.filter(x=>x.p&&x.p.done).length,qq=rows.reduce((a,x)=>a+(x.p?x.p.q+x.p.no:0),0);
+ const byStaff={};rows.forEach(x=>{const m=x.c.manager||'미지정';byStaff[m]=byStaff[m]||{n:0,d:0};byStaff[m].n++;if(x.p&&x.p.done)byStaff[m].d++});
+ return `<div class="top"><div><div class="sub">업체마다 이어받기 카드를 보고 요청 항목을 골라요 → 링크를 만들어 보내면 고객이 휴대폰으로 올리거나 '해당 없음'을 눌러요 → 여기서 바로 확인</div><h1>자료요청 · 제출 현황</h1></div></div>
+ <div class="tabs">${SEASONS.map((x,i)=>`<button data-rs="${i}" aria-selected="${i==S.rs}">${x.name}</button>`).join('')}</div>
+ <div class="card"><div class="kpis">${[['대상',rows.length],['링크 안 만듦',nl],['제출 중',ip],['제출 완료',dn],['확인 필요 (모르겠어요 · 없음 충돌)',qq]].map(([a,b])=>`<div class="kpi ${a.startsWith('확인')&&b?'warn':''}"><span>${a}</span><b>${b}</b></div>`).join('')}<div class="kpi"><span>자료 마감 (내부)</span><b style="font-size:16px">${kd(Dt(s.docDue))}</b></div></div>
+ <div class="sub" style="margin-top:10px">담당자별 제출 완료: ${Object.entries(byStaff).map(([m,v])=>`${esc(m)} ${v.d}/${v.n}`).join(' · ')}</div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:12px">${scopeBar()}<div class="scroll"><table><thead><tr>${['업체','담당자','유형','요청 항목','진행','확인 필요','링크',''].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(({c,p,r})=>{const it=reqItems(s,c).list.length;
+  return `<tr><td><a href="#" data-rq="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td>${esc(c.manager||'—')}</td><td>${esc(c.entityType)}</td><td class="r">${p?p.n:it}</td><td>${p?bar(p.pct)+(p.done?' <span class="chip y">제출 완료</span>':''):'<span class="sub">—</span>'}</td><td>${p&&(p.q||p.no)?`<span class="chip e">${p.q?'모르겠어요 '+p.q:''}${p.q&&p.no?' · ':''}${p.no?'없음 충돌 '+p.no:''}</span>`:''}</td><td>${p?'<span class="chip y">보냄</span>':'<span class="chip n">안 만듦</span>'}</td><td><button class="btn" data-rq="${esc(c.id)}">항목 · 링크</button></td></tr>`}).join('')||'<tr><td colspan="8" class="sub">업체가 없어요</td></tr>'}</tbody></table></div></div>`};
+
+const openReq=id=>{const c=cOf(id),s=SEASONS[S.rs];if(!c)return;const {list,off}=reqItems(s,c),r=S.reqs[reqId(s,c)]||{},p=portalOf(s,c),A=(p&&p.answers)||{},ed=canEdit(c);
+ const stL={up:['y','올림'],no:['n','해당 없음'],q:['e','잘 모르겠어요']};
+ const items=p?p.items:list;
+ $('#drawer').innerHTML=`<div class="row" style="justify-content:space-between"><h2>${esc(c.name)}</h2><button class="btn" id="dClose">닫기</button></div>
+ <div class="sub" style="margin-top:4px">${s.name} · 자료 마감 ${kd(Dt(s.docDue))} · 담당 ${esc(c.manager||'미지정')}</div>
+ <div class="card" style="margin-top:12px"><h2>고객 링크</h2>${p?`<div class="sub" style="margin-top:6px">${p.doneAt?'<span class="chip y">제출 완료</span> ':''}만든 날 ${esc(new Date(p.createdAt).toLocaleDateString('ko-KR'))} · 사업자번호 뒤 5자리로 열려요</div>
+  ${r.token?`<div class="form row" style="margin-top:8px"><input id="lnk" value="${esc(portalUrl(r.token))}" readonly><button class="btn" id="cpLnk">링크 복사</button><button class="btn" id="cpMsg">알림톡 문구 복사</button></div>`:''}
+  ${ed?`<div class="row" style="margin-top:8px"><button class="btn" id="syncItems">항목 변경을 링크에 반영</button></div>`:''}`
+  :tail5(c).length<5?'<div class="sub" style="margin-top:6px;color:var(--bad)">고객관리에 사업자번호가 없어 링크를 만들 수 없어요 (사업자번호 뒤 5자리로 본인확인해요)</div>'
+  :ed?`<div class="row" style="margin-top:8px"><button class="btn p" id="mkLnk">링크 만들기 (항목 ${list.length}개)</button>${S.cfg.uploadUrl?'':'<span class="sub" style="color:var(--warn)">파일 올리기 주소가 설정에 없어요 · 관리자에게 문의</span>'}</div>`:'<div class="sub">담당자만 만들 수 있어요</div>'}</div>
+ <div class="card" style="margin-top:12px"><h2>요청 항목 ${items.length}개</h2>${ed&&!p?'<div class="form" style="margin-top:8px"><input id="whyIn" placeholder="빼거나 넣을 때 이유 (필수) · 먼저 적고 버튼을 누르세요"></div>':''}<ul class="list" style="margin-top:6px">${items.map(i=>{const a=A[i.k]||{},sl=stL[a.st];
+  return `<li style="flex-direction:column;align-items:stretch;gap:4px"><div class="row" style="justify-content:space-between"><b>${esc(i.l)}</b>${sl?`<span class="chip ${sl[0]}">${sl[1]}</span>`:p?'<span class="chip n">미응답</span>':''}</div><span class="sub">고른 이유: ${esc(i.why)}</span>
+  ${a.st=='no'&&i.ask?`<span class="chip e" style="align-self:flex-start">없음 충돌 · ${esc(i.ask)}${a.ans?' → 고객: '+esc(a.ans):''}</span>`:''}
+  ${(a.files||[]).map(f=>`<a class="sub" target="_blank" rel="noopener" href="${f.id?'https://drive.google.com/file/d/'+encodeURIComponent(f.id)+'/view':'#'}">📎 ${esc(f.n)}</a>${f.w?` <span class="chip e">${esc(f.w)}</span>`:""}`).join('')}
+  ${a.memo?`<span class="sub">고객 메모: ${esc(a.memo)}</span>`:''}
+  ${ed&&!p?`<button class="btn" style="align-self:flex-start" data-drop="${esc(i.k)}">빼기</button>`:''}</li>`}).join('')}</ul>
+  ${ed&&!p?`<div class="form row" style="margin-top:10px"><input id="addL" placeholder="직접 넣을 항목 이름"><input id="addW" placeholder="넣는 이유"><button class="btn" id="addI">항목 넣기</button></div>`:''}</div>
+ ${off.length&&!p?`<div class="card" style="margin-top:12px"><h2>뺀 항목 ${off.length}개</h2><ul class="list" style="margin-top:6px">${off.map(i=>`<li><span><span style="color:var(--mute)">${esc(i.l)}</span><br><span class="sub">뺀 이유: ${esc(i.why)}</span></span>${ed?`<button class="btn" data-force="${esc(i.k)}">넣기</button>`:''}</li>`).join('')}</ul></div>`:''}`;
+ $('#drawer').classList.add('on');$('#drawer').dataset.id=id;$('#drawer').dataset.kind='req';
+ $('#dClose').onclick=()=>$('#drawer').classList.remove('on');
+ const rid=reqId(s,c),re=()=>{draw();openReq(id)};
+ $('#drawer').querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>{const why=($('#whyIn')||{}).value?.trim();if(!why){toast('위 칸에 뺀 이유를 먼저 적어 주세요');$('#whyIn')?.focus();return}const d=Object.assign({},r.drop,{[b.dataset.drop]:why});const f=Object.assign({},r.force);delete f[b.dataset.drop];S.reqs[rid]=Object.assign({},r,{drop:d,force:f});API.saveReq(rid,{drop:d,force:f}).then(re)});
+ $('#drawer').querySelectorAll('[data-force]').forEach(b=>b.onclick=()=>{const why=($('#whyIn')||{}).value?.trim();if(!why){toast('위 칸에 넣는 이유를 먼저 적어 주세요');$('#whyIn')?.focus();return}const f=Object.assign({},r.force,{[b.dataset.force]:why});const d=Object.assign({},r.drop);delete d[b.dataset.force];S.reqs[rid]=Object.assign({},r,{drop:d,force:f});API.saveReq(rid,{drop:d,force:f}).then(re)});
+ $('#addI')&&($('#addI').onclick=()=>{const l=$('#addL').value.trim(),w=$('#addW').value.trim();if(!l||!w)return toast('항목 이름과 이유를 넣어 주세요');const add=[...(r.add||[]),{k:'x_'+Date.now().toString(36),l,why:w}];S.reqs[rid]=Object.assign({},r,{add});API.saveReq(rid,{add}).then(re)});
+ $('#mkLnk')&&($('#mkLnk').onclick=async()=>{const t=newToken(),doc=await hex(t+':'+tail5(c));
+  const pdoc={cid:c.id,name:c.name,season:s.k,seasonName:s.name,tax:s.tax,docDue:s.docDue,items:list.map(i=>({k:i.k,l:i.l,why:i.why,acc:i.acc,ask:i.ask})),answers:{},createdAt:Date.now(),by:S.me.name||S.me.email,uploadUrl:S.cfg.uploadUrl||'',parcel:S.cfg.parcel||'',manager:c.manager||''};
+  try{await API.setPortal(doc,pdoc);S.portal[doc]=pdoc;await API.saveReq(rid,{doc,token:t,createdAt:Date.now()});S.reqs[rid]=Object.assign({},r,{doc,token:t});toast('링크를 만들었어요');re()}catch(e){toast('링크를 만들지 못했어요 · '+(e.code||e.message))}});
+ $('#syncItems')&&($('#syncItems').onclick=()=>{const items=list.map(i=>({k:i.k,l:i.l,why:i.why,acc:i.acc,ask:i.ask}));API.updPortal(r.doc,{items}).then(()=>{if(DEMO)S.portal[r.doc].items=items;toast('항목을 링크에 반영했어요');re()}).catch(e=>toast('반영하지 못했어요 · '+(e.code||e.message)))});
+ $('#cpLnk')&&($('#cpLnk').onclick=()=>navigator.clipboard.writeText($('#lnk').value).then(()=>toast('링크를 복사했어요')));
+ $('#cpMsg')&&($('#cpMsg').onclick=()=>navigator.clipboard.writeText(`[세무법인 엑스퍼트 강남지점 · 담당 ${c.manager||''}]\n${c.name} 대표님, ${s.name} 신고 자료를 받고 있어요.\n${kd(Dt(s.docDue))}까지 아래 링크에서 항목마다 [올리기] 또는 [해당 없음]을 눌러 주세요.\n처음 한 번만 사업자등록번호 뒤 5자리를 넣으면 돼요.\n▶ ${$('#lnk').value}\n\n이번부터 압축파일·카톡 대신 이 링크로 받아요. 휴대폰으로 사진을 바로 찍어 올려도 돼요.`).then(()=>toast('알림톡 문구를 복사했어요')))};
+
+// 내년도 판정 · 감면
+V.check=()=>{let T=S.clients.filter(c=>c.status==='활성');if(S.mine&&S.me.name)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
+ if(S.q){const q=S.q.toLowerCase();T=T.filter(c=>[c.name,c.bizNo,c.ownerName].join(' ').toLowerCase().includes(q))}
+ let rows=T.map(c=>({c,j:judge(c),has:Object.keys(cardOf(c.id)).length>2}));
+ const cnt=t=>rows.filter(x=>x.j.some(j=>j[1].includes(t))).length;
+ if(S.warnOnly)rows=rows.filter(x=>x.j.some(j=>j[0]!='n'));
+ rows.sort((a,b)=>b.j.filter(j=>j[0]=='e').length-a.j.filter(j=>j[0]=='e').length||b.j.filter(j=>j[0]=='w').length-a.j.filter(j=>j[0]=='w').length||String(a.c.name).localeCompare(b.c.name,'ko'));
+ const R=S.cfg.rules||DEF_CFG.rules;
+ return `<div class="top"><div><div class="sub">이어받기 카드 값과 기준표(설정)로 자동 판정해요 · 금액 계산은 담당자가 · 고객에게 자동으로 보내지 않아요</div><h1>내년도 판정 · 감면 추적</h1></div></div>
+ <div class="card"><div class="kpis">${[['복식부기 전환',cnt('복식부기 전환')],['성실신고 진입',cnt('성실신고 진입')],['간이→일반',cnt('간이→일반')],['감면 마지막·종료',cnt('창업감면 마지막')+cnt('창업감면 종료')],['법인전환 검토',cnt('법인전환')],['고용 추징 위험',cnt('추징 위험')],['카드 공백',cnt('카드 ')]].map(([a,b])=>`<div class="kpi ${b?'warn':''}"><span>${a}</span><b>${b}</b></div>`).join('')}</div>
+ <div class="sub" style="margin-top:8px">판정 기준 연도 ${esc(R.year)}년 귀속 · 이어받기 카드가 비어 있는 업체 ${rows.filter(x=>!x.has).length}곳은 판정이 거의 없어요 → 업체를 눌러 카드를 채우거나 '데이터 가져오기'로 한 번에 넣어 주세요</div></div>
+ <div class="card" style="display:flex;flex-direction:column;gap:12px">${scopeBar(`<label class="row sub"><input type="checkbox" id="warnChk" ${S.warnOnly?'checked':''}> 경고만</label>`)}
+ <div class="scroll"><table><thead><tr>${['업체','담당자','유형','판정 · 체크포인트'].map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.slice(0,800).map(({c,j,has})=>`<tr><td><a href="#" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td>${esc(c.manager||'—')}</td><td>${esc(c.entityType)}</td><td style="white-space:normal">${j.map(([l,t])=>`<span class="chip ${l}">${esc(t)}</span>`).join(' ')||(has?'<span class="sub">해당 없음</span>':'<span class="sub">카드 비어 있음</span>')}</td></tr>`).join('')}</tbody></table></div></div>`};
+
+// 이어받기 카드 (업체 상세 안)
+const cardHtml=c=>{const k=cardOf(c.id),ed=canEdit(c),dis=ed?'':'disabled',id=esc(c.id);
+ const fld=([g,key,l,t,o])=>{const v=k[key]??'';let h;
+  if(t=='sel')h=`<select data-card="${key}" data-id="${id}" ${dis}>${o.map(x=>`<option ${x==v?'selected':''}>${esc(x)}</option>`).join('')}</select>`;
+  else if(t=='multi')h=`<div class="row">${o.map(x=>`<label class="row sub" style="gap:4px"><input type="checkbox" data-card="${key}" data-v="${esc(x)}" data-id="${id}" ${(v||[]).includes(x)?'checked':''} ${dis}>${esc(x)}</label>`).join('')}</div>`;
+  else if(t=='area')h=`<textarea data-card="${key}" data-id="${id}" rows="3" ${dis}>${esc(v)}</textarea>`;
+  else h=`<input data-card="${key}" data-id="${id}" value="${esc(t=='num'&&v!==''?fmt(v):v)}" ${t=='num'?'inputmode="numeric"':''} ${dis}>`;
+  return `<label style="display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mute)">${esc(l)}${h}</label>`};
+ const auto=[['사업자번호',c.bizNo],['구분',c.type],['유형',c.entityType],['과세',c.taxType],['개업일',c.bizRegDate],['업태 · 종목',[c.bizType,c.bizItem].filter(Boolean).join(' · ')],['기장료',c.fee?fmt(c.fee)+'원':''],['출금 방식(고객관리)',c.payMethod||'']].filter(x=>x[1]);
+ return `<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h2>이어받기 카드</h2>${k.updatedAt?`<span class="sub">${esc(new Date(k.updatedAt).toLocaleDateString('ko-KR'))} 수정${k._src?' · '+esc(k._src):''}</span>`:''}</div>
+ <div class="row" id="cardJudge" style="margin-top:8px">${judge(c).map(([l,t])=>`<span class="chip ${l}">${esc(t)}</span>`).join('')}</div>
+ <div class="tabs" style="margin-top:10px">${GN.map((g,i)=>`<button data-cg2="${i}" aria-selected="${i==S.cg2}">${g}</button>`).join('')}</div>
+ ${S.cg2==0?`<div class="sub" style="margin-top:10px">${auto.map(([a,b])=>`${a} <b style="color:var(--ink)">${esc(b)}</b>`).join(' · ')} <span>(고객관리에서 자동)</span></div>`:''}
+ <div class="form" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px">${CF.filter(f=>f[0]==S.cg2).map(f=>f[3]=='multi'||f[3]=='area'?`<div style="grid-column:1/-1">${fld(f)}</div>`:fld(f)).join('')}</div>
+ ${ed?'':'<div class="sub" style="margin-top:8px">내 업체만 고칠 수 있어요</div>'}</div>`};
+const saveCard=(id,key,v)=>{const c=cOf(id);if(!canEdit(c))return toast('내 업체만 고칠 수 있어요');const old=cardOf(id)[key];if(JSON.stringify(old)===JSON.stringify(v))return;
+ S.cards[id]=Object.assign({},S.cards[id],{[key]:v});const cj=$('#cardJudge');if(cj)cj.innerHTML=judge(c).map(([l,t])=>`<span class="chip ${l}">${esc(t)}</span>`).join('');API.saveCard(id,{[key]:v}).catch(e=>toast('저장하지 못했어요 · '+(e.code||e.message)));
+ if(CARD_IMPORTANT.includes(key))API.audit({cid:id,field:'카드 '+key,from:String(old??''),to:String(v),by:S.me.name||S.me.email,at:Date.now()})};
+
+// 데이터 가져오기 (구글시트 표를 복사해 붙여넣기)
+const IMP_MAP=[[/사업자/,'bizNo'],[/업종\s*코드/,'indCode'],[/장부|기장\s*의무/,'book'],[/직원|인원|근로자/,'staff'],[/t\s*엣지|티엣지/i,'tedge'],[/차량/,'vehicles'],[/상반기/,'h1'],[/하반기/,'h2'],[/수입\s*금액|연\s*매출|매출액/,'prevRev'],[/창업.*(시작|연도|최초)|감면\s*시작|최초.*소득/,'startYear'],[/창업.*감면율|감면율/,'startRate'],[/중특|중소기업\s*특별/,'smeRate'],[/고용.*(연도|공제)/,'empYear'],[/연락처|휴대폰|핸드폰|전화/,'ctMain'],[/채널|플랫폼/,'channels'],[/카드/,'cards'],[/대출/,'loan'],[/재고/,'stock'],[/임대차|임차/,'rent']];
+const IMP_FIELDS=[['','(안 가져옴)'],['bizNo','사업자번호 (맞추는 기준)'],...CF.map(f=>[f[1],f[2]])];
+const parseTSV=t=>{const rows=[];let row=[],cell='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
+ if(q){if(ch=='"'){if(t[i+1]=='"'){cell+='"';i++}else q=false}else cell+=ch}
+ else if(ch=='"'&&cell==='')q=true;else if(ch=='\t'){row.push(cell);cell=''}else if(ch=='\n'||ch=='\r'){if(ch=='\r'&&t[i+1]=='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}else cell+=ch}
+ if(cell!==''||row.length){row.push(cell);rows.push(row)}return rows.filter(r=>r.some(x=>x.trim()))};
+S.imp=null;
+const impPlan=()=>{const I=S.imp;if(!I)return null;const bi=I.map.indexOf('bizNo');if(bi<0)return {err:'사업자번호 열을 골라 주세요'};
+ const byNo={};S.clients.forEach(c=>{const d=String(c.bizNo||'').replace(/\D/g,'');if(d)(byNo[d]=byNo[d]||[]).push(c)});
+ const plan={},miss=[],conf=[];let cells=0;
+ I.rows.forEach(r=>{const d=String(r[bi]||'').replace(/\D/g,'');if(!d)return;const cs=byNo[d];if(!cs){miss.push(d);return}
+  cs.forEach(c=>{const k=cardOf(c.id),p=plan[c.id]||{};I.map.forEach((f,i)=>{if(!f||f=='bizNo')return;let v=String(r[i]??'').trim();if(!v)return;
+   const def=CF.find(x=>x[1]==f);if(def[3]=='num')v=f.endsWith('Year')?num((v.match(/(19|20)\d{2}/)||['0'])[0]):num(v);if(def[3]=='multi')v=v.split(/[,/·\n]+/).map(x=>x.trim()).filter(Boolean);
+   if(f=='startRate'||f=='smeRate')v=num(String(r[i]).replace('%',''));
+   if(v===''||v===0&&!/^0/.test(String(r[i]).trim()))return;
+   const old=k[f];if(old!=null&&old!==''&&JSON.stringify(old)!==JSON.stringify(v)){conf.push([c.name,f]);if(!I.over)return}
+   p[f]=v;cells++});if(Object.keys(p).length)plan[c.id]=p})});
+ return {plan,miss,conf,cells,n:Object.keys(plan).length}};
+V.import=()=>{if(!isAdmin())return '<div class="card"><h2>관리자만 쓸 수 있어요</h2></div>';const I=S.imp,P=impPlan();
+ return `<div class="top"><div><div class="sub">구글시트(26년 부가세·25년 종소세 신고리스트, 창업감면정리 등)에서 머리글 줄까지 표를 복사해 붙여넣으면, 사업자번호로 업체를 맞춰 이어받기 카드에 넣어요</div><h1>데이터 가져오기</h1></div></div>
+ <div class="card"><h2>1. 표 붙여넣기</h2><div class="form" style="margin-top:10px"><textarea id="impIn" rows="6" placeholder="시트에서 머리글 줄부터 원하는 범위를 복사(Ctrl+C)해서 여기에 붙여넣기(Ctrl+V)"></textarea></div>
+ <div class="row" style="margin-top:8px"><button class="btn p" id="impRead">읽기</button>${I?`<span class="sub">${I.rows.length}줄 · ${I.head.length}열을 읽었어요</span>`:''}</div></div>
+ ${I?`<div class="card"><h2>2. 열 맞추기</h2><div class="sub" style="margin-top:4px">머리글을 보고 자동으로 골랐어요. 틀린 것만 바꿔 주세요.</div><div class="scroll" style="margin-top:10px"><table><thead><tr><th>시트 머리글</th><th>첫 줄 값</th><th>넣을 칸</th></tr></thead><tbody>${I.head.map((h,i)=>`<tr><td>${esc(h)}</td><td class="sub">${esc(String(I.rows[0]?.[i]??'').slice(0,30))}</td><td><select data-imp="${i}">${IMP_FIELDS.map(([v,l])=>`<option value="${v}" ${I.map[i]==v?'selected':''}>${esc(l)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></div>
+ <div class="card"><h2>3. 확인하고 넣기</h2>${P.err?`<div class="sub" style="margin-top:6px;color:var(--bad)">${P.err}</div>`:`<div class="kpis" style="margin-top:10px">${[['넣을 업체',P.n],['넣을 칸',P.cells],['고객관리에 없는 사업자번호',P.miss.length],['기존 값과 다름',P.conf.length]].map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join('')}</div>
+  <label class="row sub" style="margin-top:10px"><input type="checkbox" id="impOver" ${I.over?'checked':''}> 기존 값과 다르면 시트 값으로 덮어쓰기 (끄면 빈 칸만 채움)</label>
+  ${P.conf.length?`<div class="sub" style="margin-top:6px">다른 값 예: ${P.conf.slice(0,6).map(([n,f])=>esc(n)+' · '+esc((CF.find(x=>x[1]==f)||[])[2]||f)).join(' / ')}${P.conf.length>6?' 외':''}</div>`:''}
+  <div class="row" style="margin-top:10px"><input id="impSrc" placeholder="출처 메모 (예: 26년 1기 부가세 신고리스트)" style="border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--card);width:320px"><button class="btn p" id="impGo" ${P.n?'':'disabled'}>${P.n}곳에 넣기</button></div>`}</div>`:''}`};
+after.import=()=>{$('#impRead')&&($('#impRead').onclick=()=>{const rows=parseTSV($('#impIn').value);if(rows.length<2)return toast('머리글 줄과 값 줄을 같이 붙여넣어 주세요');
+  const head=rows[0].map(x=>x.trim()),map=head.map(h=>{const m=IMP_MAP.find(([re])=>re.test(h));return m?m[1]:''});
+  const seen={};map.forEach((f,i)=>{if(f&&seen[f])map[i]='';else seen[f]=1});S.imp={head,rows:rows.slice(1),map,over:false};draw()});
+ document.querySelectorAll('[data-imp]').forEach(s=>s.onchange=()=>{S.imp.map[+s.dataset.imp]=s.value;draw()});
+ $('#impOver')&&($('#impOver').onchange=e=>{S.imp.over=e.target.checked;draw()});
+ $('#impGo')&&($('#impGo').onclick=async()=>{const P=impPlan(),src=($('#impSrc').value.trim()||'시트 가져오기')+' '+today();if(!P.n)return;
+  
+  const map={};for(const id in P.plan){map[id]=Object.assign({},P.plan[id],{_src:src});S.cards[id]=Object.assign({},S.cards[id],map[id])}
+  try{await API.saveCards(map);API.audit({cid:'가져오기',field:'이어받기 카드',from:'',to:`${P.n}곳 ${P.cells}칸 (${src})`,by:S.me.name||S.me.email,at:Date.now()});S.imp=null;toast(`${P.n}곳에 넣었어요`);location.hash='#check'}catch(e){toast('넣지 못했어요 · '+(e.code||e.message))}})};
 
 // ───────── 입력 저장 ─────────
 const saveField=(id,f,v)=>{const c=cOf(id);if(!canEdit(c)&&!(f=='mgr'&&isAdmin()))return toast('내 업체만 고칠 수 있어요');
@@ -290,12 +541,15 @@ const saveField=(id,f,v)=>{const c=cOf(id);if(!canEdit(c)&&!(f=='mgr'&&isAdmin()
  if(IMPORTANT.includes(f))API.audit({cid:id,field:f,from:String(old??''),to:String(v),by:S.me.name||S.me.email,at:Date.now()});
  if(DEMO&&IMPORTANT.includes(f)){/* 가상 모드는 watch가 없어 바로 반영 */}};
 document.addEventListener('change',e=>{const t=e.target;
+ if(t.id=='warnChk'){S.warnOnly=t.checked;return draw()}
+ if(t.dataset?.card){const id=t.dataset.id,key=t.dataset.card;let v;if(t.type=='checkbox'){const cur=new Set(cardOf(id)[key]||[]);t.checked?cur.add(t.dataset.v):cur.delete(t.dataset.v);v=[...cur]}else{const def=CF.find(x=>x[1]==key);v=def&&def[3]=='num'?(t.value.trim()===''?'':num(t.value)):t.value}saveCard(id,key,v);return}
  if(t.id=='todoChk'){S.todo=t.checked;return draw()}if(t.id=='offChk'){S.showOff=t.checked;return draw()}if(t.id=='ownChk'){S.byOwner=t.checked;return draw()}
  const id=t.dataset?.id,f=t.dataset?.f;if(!id||!f)return;let v=t.type=='checkbox'?t.checked:t.value;
  if(['sale','buy','adj'].includes(f))v=t.value.trim()===''?'':num(t.value);
  saveField(id,f,v);S.dirty=!!document.activeElement.closest?.('#main td, #drawer');if(!S.dirty)draw()});
 document.addEventListener('input',e=>{if(e.target.id=='qBox'){S.q=e.target.value;clearTimeout(S._qt);S._qt=setTimeout(()=>{draw();const q=$('#qBox');q.focus();q.setSelectionRange(q.value.length,q.value.length)},250)}});
-document.addEventListener('click',e=>{const t=e.target.closest('[data-mine],[data-cg],[data-mode],[data-open],[data-pick]');if(!t)return;
+document.addEventListener('click',e=>{const t=e.target.closest('[data-mine],[data-cg],[data-mode],[data-open],[data-pick],[data-rs],[data-rq],[data-cg2]');if(!t)return;
+ if(t.dataset.rs!=null){S.rs=+t.dataset.rs;return draw()}if(t.dataset.rq){e.preventDefault();return openReq(t.dataset.rq)}if(t.dataset.cg2!=null){S.cg2=+t.dataset.cg2;return openDrawer($('#drawer').dataset.id)}
  if(t.dataset.mine!=null){S.mine=t.dataset.mine=='1';draw()}else if(t.dataset.cg!=null){S.cg=+t.dataset.cg;draw()}else if(t.dataset.mode){S.mode=t.dataset.mode;draw()}
  else if(t.dataset.pick){e.preventDefault();S.sel=t.dataset.pick;draw()}else if(t.dataset.open){e.preventDefault();openDrawer(t.dataset.open)}});
 document.addEventListener('click',e=>{if(e.target.id!='csvBtn')return;const T=listRows(),H=['NO','담당자','업체명','사업자등록번호','구분','유형','신고기간','개인카드 자료요청','식대공제','차량공제','자료수령','진행현황','매출세액','매입세액','납부(환급)세액','신고일자','2부 유형','공급가액','세액','합계','공급받는자','관리자 확인','경영지원 확인','특이사항'];
@@ -311,12 +565,15 @@ $('#lgBtn').onclick=()=>{const em=$('#lgEmail').value.trim(),pw=$('#lgPw').value
 S.staff=[];
 API.start(me=>{S.me=me;$('#loginView').classList.add('hide');$('#appView').classList.remove('hide');$('#meBox').textContent=(me.name||'이름 미설정')+(me.admin?' · 관리자':'');
  if(!me.name){location.hash='#settings';setTimeout(()=>toast('먼저 내 이름(고객관리의 담당자 이름)을 골라 주세요'),300)}
- const fail=()=>toast('데이터를 읽지 못했어요 · Firebase 보안 규칙에 os_ 컬렉션 권한이 있는지 확인해 주세요');
- API.watchClients((cl,staff)=>{S.clients=cl.map(c=>Object.assign({},c,{id:String(c.uid||c.id).replace(/\//g,'_'),no:c.id}));if(staff)S.staff=staff;draw()},fail);
+ const failMsg=()=>toast('고객관리 데이터를 읽지 못했어요 · 고객관리 허용 이메일 목록에 내 이메일이 있는지 확인해 주세요');const fail=()=>{S.loaded=true;draw();failMsg()};
+ API.watchClients((cl,staff)=>{S.loaded=true;S.clients=cl.map(c=>Object.assign({},c,{id:String(c.uid||c.id).replace(/\//g,'_'),no:c.id}));if(staff)S.staff=staff;draw()},fail);
  API.watchRows(o=>{S.rows=o;draw()},fail);
  API.watchCfg(c=>{if(c)S.cfg=Object.assign(JSON.parse(JSON.stringify(DEF_CFG)),c);draw()});
  API.watchMemos(m=>{S.memos=m;if($('#drawer').classList.contains('on'))openDrawer($('#drawer').dataset.id);draw()});
  API.watchAudit(a=>{S.audit=a;draw()});
+ let warned=false;const soft=()=>{if(!warned){warned=true;toast('새 기능(자료요청·이어받기 카드) 권한이 아직 없어요 · Firebase 규칙 추가가 필요해요')}};
+ const redrawDrawer=()=>{const d=$('#drawer');if(!d.classList.contains('on')||d.contains(document.activeElement))return;d.dataset.kind=='req'?openReq(d.dataset.id):openDrawer(d.dataset.id)};
+ API.watchCards(o=>{S.cards=o;redrawDrawer();draw()},soft);API.watchReqs(o=>{S.reqs=o;draw()},soft);API.watchPortal(o=>{S.portal=o;redrawDrawer();draw()},soft);
  route()},msg=>{$('#appView').classList.add('hide');$('#loginView').classList.remove('hide');if(msg)$('#lgMsg').textContent=msg});
 }
 </script>

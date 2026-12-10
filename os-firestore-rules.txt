@@ -15,4 +15,15 @@
     match /os_audit/{doc}                { allow read, create: if osStaff(); }
     match /os_users/{uid}                { allow read: if osStaff(); allow write: if request.auth != null && request.auth.uid == uid; }
 
+    // ── 2차 추가 (자료요청 · 이어받기 카드) ──
+    match /os_cards/{cid}                { allow read, write: if osStaff(); }
+    match /os_req/{id}                   { allow read, write: if osStaff(); }
+    // 고객 제출 링크: 문서 ID = sha256(링크 토큰 + ':' + 사업자번호 뒤 5자리) → 링크와 번호를 모두 알아야 열 수 있음
+    match /os_portal/{doc} {
+      allow get: if true;
+      allow list, create, delete: if osStaff();
+      allow update: if osStaff() ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answers', 'doneAt', 'seenAt']);
+    }
+
 // 주의: allowedEmails 문서의 emails/admins 가 소문자로 저장돼 있어야 합니다(대문자가 섞여 있으면 그 사람만 막힘).
