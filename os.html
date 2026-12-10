@@ -125,6 +125,9 @@ const sched=()=>{const b=nextBiz(addD(Dt(DEADLINE),2));return{b,conf:addD(b,1),c
 
 // ───────── 상태 ─────────
 const DEMO=new URLSearchParams(location.search).has('demo');
+// Firestore는 배열 안 배열을 못 저장해서 [날짜,목표]·[복식,성실] 쌍을 객체로 바꿔 저장
+const cfgOut=c=>{const o=JSON.parse(JSON.stringify(c));if(o.targets)o.targets=o.targets.map(([d,p])=>({d,p}));if(o.rules&&o.rules.book)for(const g in o.rules.book){const [a,b]=o.rules.book[g];o.rules.book[g]={a,b}}return o};
+const cfgIn=c=>{const o=JSON.parse(JSON.stringify(c||{}));if(o.targets)o.targets=o.targets.map(t=>Array.isArray(t)?t:[t.d,t.p]);if(o.rules&&o.rules.book)for(const g in o.rules.book){const v=o.rules.book[g];if(!Array.isArray(v))o.rules.book[g]=[v.a,v.b]}return o};
 const S={me:null,clients:[],rows:{},cards:{},reqs:{},portal:{},cfg:JSON.parse(JSON.stringify(DEF_CFG)),memos:[],audit:[],view:'home',mine:true,todo:false,q:'',cg:0,mode:'table',sel:null,dirty:false,showOff:false,byOwner:false};
 const cOf=id=>S.clients.find(c=>c.id==id);
 const rowOf=id=>Object.assign({stage:'미착수',rec:'미요청',card:'',meal:false,car:false,sale:0,buy:0,info:false,date:'',slip:false,rep:false,paid:false,flow:false,memo:'',confirmed:false,excluded:false,exWhy:'',feeType:'',adj:'',adjWhy:'',recv:'',rel:'',mgr:false,ops:false,pay:'CMS 출금',sent:false,res:''},S.rows[id]||{});
@@ -181,11 +184,11 @@ const API=(()=>{
   // 고객관리 데이터는 읽기만 한다 (shared/main에는 절대 쓰지 않음)
   watchClients(cb,err){return db.collection('shared').doc('main').onSnapshot(s=>{const d=unpack(s.data());if(d&&Array.isArray(d.clients))cb(d.clients,d.staff||[])},err)},
   watchRows(cb,err){return rowsCol().onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
-  watchCfg(cb){return db.collection('os_config').doc('main').onSnapshot(s=>cb(s.exists?s.data():null),()=>{})},
+  watchCfg(cb){return db.collection('os_config').doc('main').onSnapshot(s=>cb(s.exists?cfgIn(s.data()):null),()=>{})},
   watchMemos(cb){return db.collection('os_memos').orderBy('at','desc').limit(1000).onSnapshot(s=>cb(s.docs.map(d=>d.data())),()=>{})},
   watchAudit(cb){return db.collection('os_audit').orderBy('at','desc').limit(300).onSnapshot(s=>cb(s.docs.map(d=>d.data())),()=>{})},
   saveRow(id,patch){return rowsCol().doc(id).set(Object.assign({},patch,{updatedAt:Date.now(),updatedBy:S.me.email}),{merge:true})},
-  saveCfg(c){return db.collection('os_config').doc('main').set(c)},
+  saveCfg(c){return db.collection('os_config').doc('main').set(cfgOut(c))},
   addMemo(m){return db.collection('os_memos').add(m)},
   audit(a){db.collection('os_audit').add(a).catch(()=>{})},
   watchCards(cb,err){return db.collection('os_cards').onSnapshot(s=>{const o={};s.forEach(d=>o[d.id]=d.data());cb(o)},err)},
@@ -295,7 +298,7 @@ V.settings=()=>{const ad=isAdmin(),dis=ad?'':'disabled';
  <div class="grid2"><div class="card"><h2>2부 수수료 기준표 (공급가액)</h2><table style="margin-top:10px"><tbody>${Object.entries(S.cfg.fee).map(([k,v])=>`<tr><td>${esc(k)}</td><td><input data-fee="${esc(k)}" value="${fmt(v)}" ${dis} style="width:120px;text-align:right"></td></tr>`).join('')}</tbody></table></div>
  <div style="display:flex;flex-direction:column;gap:16px"><div class="card"><h2>진도 목표 (결재완료율)</h2><div class="form" style="margin-top:10px"><textarea id="tgIn" rows="4" ${dis}>${S.cfg.targets.map(([d,v])=>d+' '+v).join('\n')}</textarea></div><div class="sub">한 줄에 "날짜 퍼센트" (예: 2027-01-18 20)</div></div>
  <div class="card"><h2>공휴일 · 입금 계좌</h2><div class="form" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"><textarea id="holIn" rows="4" ${dis}>${S.cfg.holidays.join('\n')}</textarea><input id="accIn" placeholder="별도 입금 계좌 (알림톡에 표시)" value="${esc(S.cfg.account)}" ${dis}></div></div>
- <div class="card"><h2>판정 기준 (현행 세법 · 관리자 확인)</h2><div class="form" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['rYear','판정 귀속연도',(S.cfg.rules||DEF_CFG.rules).year],['rSimple','간이과세 기준 (공급대가)',(S.cfg.rules||DEF_CFG.rules).simple],['rSimpleRent','간이 기준 · 부동산임대',(S.cfg.rules||DEF_CFG.rules).simpleRent],['rStartY','창업감면 기간 (년)',(S.cfg.rules||DEF_CFG.rules).startYears],...['g1','g2','g3'].flatMap((g,i)=>[[`r${g}a`,`${i+1}군 복식부기 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][0]],[`r${g}b`,`${i+1}군 성실신고 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][1]]])].map(([id,l,v])=>`<label class="sub" style="display:flex;flex-direction:column;gap:4px">${l}<input id="${id}" value="${fmt(v)}" ${dis}></label>`).join('')}</div></div>
+ <div class="card"><h2>판정 기준 (현행 세법 · 관리자 확인)</h2><div class="form" style="margin-top:10px;display:grid;grid-template-columns:1fr 1fr;gap:8px">${[['rYear','판정 귀속연도',(S.cfg.rules||DEF_CFG.rules).year,1],['rSimple','간이과세 기준 (공급대가)',(S.cfg.rules||DEF_CFG.rules).simple],['rSimpleRent','간이 기준 · 부동산임대',(S.cfg.rules||DEF_CFG.rules).simpleRent],['rStartY','창업감면 기간 (년)',(S.cfg.rules||DEF_CFG.rules).startYears],...['g1','g2','g3'].flatMap((g,i)=>[[`r${g}a`,`${i+1}군 복식부기 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][0]],[`r${g}b`,`${i+1}군 성실신고 기준`,(S.cfg.rules||DEF_CFG.rules).book[g][1]]])].map(([id,l,v,raw])=>`<label class="sub" style="display:flex;flex-direction:column;gap:4px">${l}<input id="${id}" value="${raw?v:fmt(v)}" ${dis}></label>`).join('')}</div></div>
  <div class="card"><h2>고객 자료 올리기</h2><div class="form" style="margin-top:10px;display:flex;flex-direction:column;gap:8px"><input id="upIn" placeholder="파일 올리기 주소 (구글 Apps Script 웹 앱 URL)" value="${esc(S.cfg.uploadUrl||'')}" ${dis}><textarea id="parcelIn" rows="2" placeholder="종이 자료가 많을 때 택배 안내 (주소 · 받는 사람)" ${dis}>${esc(S.cfg.parcel||'')}</textarea></div><div class="sub" style="margin-top:6px">링크를 만들 때의 값이 링크에 들어가요</div></div>
  ${ad?'<button class="btn p" id="cfgSave">기준표 저장</button>':''}</div></div>
  <div class="card"><h2>최근 변경 이력 (중요 칸)</h2><ul class="list" style="margin-top:8px">${S.audit.slice(0,30).map(a=>`<li><span><b>${esc(cOf(a.cid)?.name||a.cid)}</b> · ${esc(a.field)}: ${esc(a.from)} → ${esc(a.to)}</span><span class="sub">${esc(new Date(a.at).toLocaleString('ko-KR'))} · ${esc(a.by)}</span></li>`).join('')||'<li class="sub">아직 없어요</li>'}</ul></div>`};
