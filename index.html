@@ -186,7 +186,7 @@ tr:hover td{background:#f8fafc}
       <label style="font-size:11px;margin-left:8px">담당자 일괄변경:</label>
       <select id="bulkManager" style="padding:3px 6px;border:none;border-radius:4px;font-size:11px"></select>
       <button class="btn btn-sm" style="background:#38a169;color:#fff" onclick="bulkChangeManager()">변경</button>
-      <button class="btn btn-sm" style="background:#e53e3e;color:#fff;margin-left:8px" onclick="bulkDeleteClients()">선택 삭제</button>
+      <button class="btn btn-sm" id="bulkDeleteBtn" style="background:#e53e3e;color:#fff;margin-left:8px" onclick="bulkDeleteClients()" title="관리자만 삭제 가능 (휴지통 30일 보관)">선택 삭제</button>
       <button class="btn btn-sm" style="background:#d69e2e;color:#fff;margin-left:8px" onclick="bulkLinkClients()">관련업체 묶기</button>
       <button class="btn btn-sm" style="background:#805ad5;color:#fff" onclick="bulkUnlinkClients()">묶기 해제</button>
       <span style="color:rgba(255,255,255,.5);margin-left:8px">|</span>
@@ -1243,6 +1243,11 @@ tr:hover td{background:#f8fafc}
     </div>
   </div>
 
+  <div class="card" id="trashCard" style="display:none">
+    <div class="card-title" style="display:flex;justify-content:space-between;align-items:center">🗑 휴지통 (삭제 업체 30일 보관) <span id="trashCount" style="color:#64748b;font-weight:400"></span></div>
+    <div id="trashList"></div>
+  </div>
+
   <div class="card" id="resetCard" style="display:none">
     <div class="card-title">🔄 데이터 초기화</div>
     <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
@@ -1658,16 +1663,40 @@ const firebaseConfig = {
   appId: "1:999618365533:web:2a93da71d14fbc5d8025b4",
   measurementId: "G-MP5GNZP2C1"
 };
+// ── 테스트 DB 모드: 주소 끝에 ?testdb=1 → 별도 테스트용 Firebase 프로젝트에 연결 (운영 데이터는 건드리지 않음) ──
+//    처음 한 번 테스트 프로젝트의 firebaseConfig(JSON)를 붙여넣으면 이 브라우저에 기억. ?testdb=reset 으로 지움
+var _TEST_DB=false;
+(function(){
+  var q=location.search||'';if(!/[?&]testdb=/.test(q))return;
+  try{
+    if(/[?&]testdb=reset/.test(q)){localStorage.removeItem('tcm_test_firebase');alert('테스트 DB 설정을 지웠습니다. 주소에서 ?testdb=reset 을 빼고 다시 여세요.');return}
+    var cfg=localStorage.getItem('tcm_test_firebase');
+    if(!cfg){cfg=prompt('테스트용 Firebase 프로젝트의 설정(JSON: apiKey, authDomain, projectId, appId ...)을 붙여넣으세요');if(!cfg)return;JSON.parse(cfg);localStorage.setItem('tcm_test_firebase',cfg)}
+    var c=JSON.parse(cfg);
+    if(!c.projectId||c.projectId===firebaseConfig.projectId){alert('테스트 DB 설정이 운영 DB와 같거나 잘못되어 운영 모드로 엽니다');return}
+    Object.keys(firebaseConfig).forEach(function(k){delete firebaseConfig[k]});Object.assign(firebaseConfig,c);_TEST_DB=true;
+  }catch(e){alert('테스트 DB 설정을 읽지 못했습니다: '+e.message)}
+})();
 firebase.initializeApp(firebaseConfig);
+if(_TEST_DB)document.addEventListener('DOMContentLoaded',function(){var b=document.createElement('div');b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99999;background:#e53e3e;color:#fff;text-align:center;font-size:12px;font-weight:700;padding:3px';b.textContent='테스트 DB ('+firebaseConfig.projectId+') — 운영 데이터 아님';document.body.appendChild(b)});
 const auth = firebase.auth();
 const db = firebase.firestore();
 // WebSocket/WebChannel이 차단되는 네트워크 환경에서 HTTP 롱폴링 강제
 try{db.settings({experimentalForceLongPolling:true});console.log('Firestore long-polling 모드 활성화');}catch(e){console.warn('Firestore long-polling 설정 실패:',e)}
 
-const STORAGE_KEY='taxfirm_v5';
+const STORAGE_KEY=_TEST_DB?'taxfirm_v5_test':'taxfirm_v5';// 테스트 DB는 PC 저장도 따로
 
 function migrate(d){
   if(d.staff&&d.staff.length>0&&typeof d.staff[0]==='string')d.staff=d.staff.map(s=>({name:s,salary:0,targetRevenue:0}));
+  // 업체 고유키(uid): 업체번호가 바뀌거나 겹쳐도 같은 업체를 식별하기 위한 내부 키 (PC마다 동일하게 계산되도록 결정적 생성)
+  var _uidCnt={};
+  d.clients.forEach(function(c){if(c.uid)_uidCnt[c.uid]=1});
+  d.clients.forEach(function(c){
+    if(c.uid)return;
+    var u='L:'+c.id+':'+(c.createdAt||'');
+    var n=_uidCnt[u]||0;_uidCnt[u]=n+1;
+    c.uid=n?(u+':'+n):u;
+  });
   d.clients.forEach(c=>{
     if(!c.ownerName)c.ownerName='';
     if(!c.billingStart)c.billingStart=c.startMonth||'';
@@ -1749,19 +1778,194 @@ var _sessionId=(Math.random().toString(36).slice(2)+Date.now().toString(36));
 var _realtimeUnsub=null;// onSnapshot 해제 함수
 var _suppressRemote=false;// 내가 방금 저장한 직후 자기 자신의 원격 이벤트 무시
 var _firestoreLoaded=false;// Firestore 초기 로드 완료 여부
+// ===== 클라우드 동기화 엔진 (3-way 병합) =====
+// 예전 방식: 내 PC 데이터 전체로 클라우드를 통째로 덮어씀 → 동시에 쓰면 남의 등록/수정이 사라짐
+// 새 방식: 저장할 때마다 클라우드 최신본을 트랜잭션으로 읽고, "마지막 동기화 시점(_syncBase)" 대비
+//          내가 바꾼 부분만 얹어서 저장 → 다른 사람 변경은 보존됨. PC 시계(Date.now) 비교는 쓰지 않음.
+var _syncBase=null;
+var _saveInFlight=false,_saveQueued=false,_dirty=false,_saveFailCount=0,_saveSeq=0,_lastCommittedSeq=0,_saveTimer=null;
+var _remoteCorrupt=false,_forceReplaceNext=false,_sizeWarned=false,_lsWarned=false;
+var BASE_KEY=STORAGE_KEY+'_base';
+function _clone(o){return o===undefined?undefined:JSON.parse(JSON.stringify(o))}
+function _jeq(a,b){return JSON.stringify(a)===JSON.stringify(b)}
+function _isObj(o){return !!o&&typeof o==='object'&&!Array.isArray(o)}
+function _newUid(){return 'C:'+Date.now().toString(36)+Math.random().toString(36).slice(2,8)}
+// 동시 수정 감지용: 같은 업체의 같은 칸을 두 사람이 서로 다르게 바꾼 경우 기록
+var _mergeConflicts=null,_mergeCtx=null,_mergeKey=null,_pendingConflicts=[];
+var _FIELD_LABEL={name:'업체명',fee:'기장료',adjFee:'조정료',extraFee:'기타수수료',manager:'담당자',ownerName:'대표자',ownerBirth:'대표자 생년월일',bizNo:'사업자번호',status:'상태',type:'유형',startMonth:'계약 시작월',billingStart:'출금 시작월',notes:'메모',bizAddress:'사업장주소',dismissReason:'해임사유',dismissDate:'해임일'};
+function _merge3(b,l,r){
+  if(_jeq(l,r))return _clone(l);
+  if(_jeq(l,b))return _clone(r);// 원격만 변경
+  if(_jeq(r,b))return _clone(l);// 로컬만 변경
+  if(Array.isArray(l)&&Array.isArray(r))return _mergeArr(Array.isArray(b)?b:[],l,r);
+  if(_isObj(l)&&_isObj(r))return _mergeObj(_isObj(b)?b:{},l,r);
+  // 같은 칸을 둘 다 바꾼 경우: 지금 저장하는 쪽(나중 저장) 우선 + 알림
+  if(_mergeConflicts&&_mergeCtx&&_mergeKey&&l!==undefined&&r!==undefined&&!/At$/.test(_mergeKey))_mergeConflicts.push({name:_mergeCtx,key:_FIELD_LABEL[_mergeKey]||_mergeKey});
+  return _clone(l===undefined?r:l);
+}
+function _mergeObj(b,l,r){
+  var res={},keys={};
+  [b,l,r].forEach(function(o){Object.keys(o).forEach(function(k){keys[k]=1})});
+  Object.keys(keys).forEach(function(k){
+    var inB=k in b,inL=k in l,inR=k in r;
+    if(inB&&!inL&&(!inR||_jeq(r[k],b[k])))return;// 로컬에서 삭제
+    if(inB&&!inR&&(!inL||_jeq(l[k],b[k])))return;// 원격에서 삭제
+    var _pk=_mergeKey;_mergeKey=k;
+    var v=_merge3(b[k],l[k],r[k]);
+    _mergeKey=_pk;
+    if(v!==undefined)res[k]=v;
+  });
+  return res;
+}
+// 배열 항목 식별: uid가 있으면 uid, 없으면 내용(JSON)+출현순번
+function _arrKeys(arr){var cnt={};return arr.map(function(x){if(x&&typeof x==='object'&&x.uid)return 'u:'+x.uid;var j='j:'+JSON.stringify(x);cnt[j]=(cnt[j]||0)+1;return j+'#'+cnt[j]})}
+function _mergeArr(b,l,r){
+  var bk=_arrKeys(b),lk=_arrKeys(l),rk=_arrKeys(r),B={},L={},R={};
+  bk.forEach(function(k,i){B[k]=b[i]});lk.forEach(function(k,i){L[k]=l[i]});rk.forEach(function(k,i){R[k]=r[i]});
+  var res=[],seen={};
+  // 로컬에서 맨 앞에 새로 추가된 항목(활동이력처럼 unshift 되는 목록)
+  for(var i=0;i<l.length;i++){var k=lk[i];if(k in B||k in R)break;seen[k]=1;res.push(_clone(l[i]))}
+  r.forEach(function(x,i){var k=rk[i];if(seen[k])return;
+    if(k in B&&!(k in L)&&(k.charAt(0)==='j'||_jeq(x,B[k])))return;// 로컬에서 삭제
+    seen[k]=1;
+    if(k.charAt(0)==='u'&&(k in L)){var _pc=_mergeCtx;if(x&&x.name&&!_pc)_mergeCtx=x.name;res.push(_merge3(B[k],L[k],x));_mergeCtx=_pc}
+    else res.push(_clone(x));
+  });
+  l.forEach(function(x,i){var k=lk[i];if(seen[k])return;
+    if(k in B&&!(k in R)&&(k.charAt(0)==='j'||_jeq(x,B[k])))return;// 원격에서 삭제
+    seen[k]=1;res.push(_clone(x));
+  });
+  return res;
+}
+function _mergeData(b,l,r){
+  var res;
+  if(!b){
+    // 기준점이 없으면 클라우드 기준 + 이 PC에서 새로 만든(아직 클라우드에 없는) 업체만 보존
+    res=_clone(r);
+    var ru={};(res.clients||[]).forEach(function(c){ru[c.uid]=1});
+    (l.clients||[]).forEach(function(c){if(c.uid&&c.uid.indexOf('C:')===0&&!ru[c.uid])res.clients.push(_clone(c))});
+  }else res=_mergeObj(b,l,r);
+  if(!res.clients)res.clients=[];
+  res.counters=res.counters||{};
+  ['1부','2부','3부'].forEach(function(t){res.counters[t]=Math.max((l.counters||{})[t]||0,(r.counters||{})[t]||0,res.counters[t]||0)});
+  if(Array.isArray(res.activityLog)){res.activityLog.sort(function(x,y){return String(y.date||'').localeCompare(String(x.date||''))});if(res.activityLog.length>2000){_queueLogOverflow(res.activityLog.slice(2000));res.activityLog=res.activityLog.slice(0,2000)}}
+  return res;
+}
+// 업체번호 중복 정리: 클라우드에 먼저 있던 업체가 번호를 유지, 나중 것은 새 번호
+function _fixDupIds(d,preferList){
+  var prefer={};(preferList||[]).forEach(function(c){if(c&&c.uid)prefer[c.uid]=1});
+  var groups={},changes=[];
+  d.clients.forEach(function(c){(groups[c.id]=groups[c.id]||[]).push(c)});
+  Object.keys(groups).forEach(function(id){
+    var g=groups[id];if(g.length<2)return;
+    g.sort(function(x,y){var px=prefer[x.uid]?0:1,py=prefer[y.uid]?0:1;if(px!==py)return px-py;return String(x.createdAt||'').localeCompare(String(y.createdAt||''))});
+    g.slice(1).forEach(function(c){var old=c.id;c.id=_genIdFor(d,c.type||'1부');changes.push({uid:c.uid,name:c.name,from:old,to:c.id})});
+  });
+  return changes;
+}
+function _reportIdChanges(changes){
+  if(!changes||!changes.length)return;
+  changes.forEach(function(ch){addLog('수정',ch.to,ch.name,'업체번호 중복으로 번호 변경: '+ch.from+' → '+ch.to)});
+  toast('⚠️ 동시 등록으로 번호가 겹쳐 조정됨: '+changes.map(function(ch){return ch.name+' '+ch.from+'→'+ch.to}).join(', '));
+}
+function _parseRemote(dd){
+  if(!dd)return null;
+  if(dd.compressed&&dd.dataZ){var o=_decompressData(dd.dataZ);return(o&&o.clients)?o:false}
+  if(dd.data){try{var o2=JSON.parse(dd.data);return(o2&&o2.clients)?o2:false}catch(e){return false}}
+  return null;
+}
+function _ensureDataShape(){
+  if(!data.closingData)data.closingData={};
+  if(!data.activityLog)data.activityLog=[];
+  if(!data.consultations)data.consultations=[];
+  if(!data.emailRoles)data.emailRoles={};
+}
+function _writeLocal(){
+  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(data))}
+  catch(e){console.warn('localStorage 저장 실패:',e);if(!_lsWarned){_lsWarned=true;toast('⚠️ 브라우저 저장공간 부족 — 클라우드 저장은 계속됩니다')}}
+}
+function _writeBase(){
+  try{var s=JSON.stringify(_syncBase);var z=(typeof LZString!=='undefined')?LZString.compressToUTF16(s):null;localStorage.setItem(BASE_KEY,z?('Z'+z):('J'+s))}catch(e){}
+}
+function _readBase(){
+  try{var v=localStorage.getItem(BASE_KEY);if(!v)return null;var o=v.charAt(0)==='Z'?JSON.parse(LZString.decompressFromUTF16(v.slice(1))):JSON.parse(v.slice(1));return(o&&o.clients)?o:null}catch(e){return null}
+}
+function _safeRefresh(){try{refreshAll()}catch(e){console.error('refresh 오류:',e)}}
+function _reportConflicts(list,by){
+  if(!list||!list.length)return;
+  var seen={},items=[];list.forEach(function(c){var k=c.name+'|'+c.key;if(!seen[k]){seen[k]=1;items.push(c.name+' "'+c.key+'"')}});
+  var txt=items.slice(0,5).join(', ')+(items.length>5?' 외 '+(items.length-5)+'건':'');
+  if(by)toast('⚠️ 동시 수정: '+txt+' — '+by+' 님이 나중에 저장한 값으로 반영됨. 확인해 주세요','error');
+  else toast('⚠️ 동시 수정: '+txt+' — 다른 사용자도 같은 칸을 바꿨지만 내가 저장한 값으로 반영됨','error');
+}
+function _buildPayload(obj,seq,conflicts){
+  var rawJson=JSON.stringify(obj);
+  var compressed=_compressData(obj);
+  var useCompressed=compressed&&compressed.length<rawJson.length;
+  var approxBytes=useCompressed?compressed.length*3:rawJson.length*2;
+  if(approxBytes>850000&&!_sizeWarned){_sizeWarned=true;toast('⚠️ 저장 데이터가 클라우드 1문서 용량 한도(1MB)에 가까워졌습니다 — 관리자 확인 필요','error')}
+  var payload={updatedAt:firebase.firestore.FieldValue.serverTimestamp(),updatedBy:auth.currentUser?auth.currentUser.email:'',localTimestamp:Date.now(),sessionId:_sessionId,seq:seq,compressed:!!useCompressed,conflicts:(conflicts||[]).slice(0,20)};
+  if(useCompressed)payload.dataZ=compressed;else payload.data=rawJson;
+  return payload;
+}
+function _scheduleSave(){
+  if(_saveTimer)return;
+  _saveTimer=setTimeout(function(){_saveTimer=null;_runSave()},60);
+}
+function _runSave(){
+  if(!auth.currentUser||!_firestoreLoaded)return;
+  if(_remoteCorrupt){toast('⚠️ 클라우드 데이터 손상 감지 — 클라우드 저장 중단 (관리자 문의)','error');return}
+  if(_saveInFlight){_saveQueued=true;return}
+  if(!data.clients||data.clients.length===0){console.warn('⚠️ clients가 비어있어 Firestore 저장 차단');return}
+  _saveInFlight=true;_saveQueued=false;_dirty=false;
+  // 저장 시작 시점의 로컬/기준점을 고정 (트랜잭션 재시도 중 실시간 수신으로 기준점이 바뀌어도 남의 신규건을 "삭제"로 오판하지 않게)
+  var localSnap=_clone(data),baseSnap=_clone(_syncBase),force=_forceReplaceNext;_forceReplaceNext=false;
+  var seq=++_saveSeq,ref=db.collection('shared').doc('main'),out=null,dup=[],conf=[],sentPend=[];
+  db.runTransaction(function(tx){
+    return tx.get(ref).then(function(snap){
+      var remote=snap.exists?_parseRemote(snap.data()):null;
+      if(remote===false)throw new Error('REMOTE_CORRUPT');
+      _mergeConflicts=[];
+      try{var merged=(force||!remote)?_clone(localSnap):_mergeData(baseSnap,localSnap,migrate(remote))}finally{conf=_mergeConflicts;_mergeConflicts=null}
+      dup=_fixDupIds(merged,remote?remote.clients:[]);
+      if(!merged.clients.length)throw new Error('EMPTY_BLOCK');
+      out=merged;
+      sentPend=_pendingConflicts.slice();
+      tx.set(ref,_buildPayload(merged,seq,conf.concat(sentPend)));
+    });
+  }).then(function(){
+    _saveInFlight=false;_saveFailCount=0;_lastCommittedSeq=Math.max(_lastCommittedSeq,seq);
+    _syncBase=_clone(out);_writeBase();
+    var next=_jeq(data,localSnap)?out:_mergeData(localSnap,data,out);// 저장 중 추가로 바뀐 내용 보존
+    var changed=!_jeq(next,data);
+    data=next;_ensureDataShape();
+    _reportIdChanges(dup);
+    _reportConflicts(conf,null);_pendingConflicts=_pendingConflicts.slice(sentPend.length);
+    _flushLogArchive();
+    _writeLocal();
+    if(!_jeq(data,out))_dirty=true;
+    if(changed||dup.length)_safeRefresh();
+    if(_dirty||_saveQueued)_scheduleSave();
+  }).catch(function(e){
+    _saveInFlight=false;
+    if(e&&e.message==='REMOTE_CORRUPT'){_remoteCorrupt=true;toast('⚠️ 클라우드 데이터를 읽을 수 없어 저장을 중단했습니다 (관리자 문의)','error');return}
+    if(e&&e.message==='EMPTY_BLOCK'){console.warn('빈 데이터 저장 차단');return}
+    _dirty=true;_saveFailCount++;
+    console.error('Firestore save error (attempt '+_saveFailCount+'):',e);
+    if(_saveFailCount===3)toast('⚠️ 클라우드 저장 실패 (3회 시도) — 자동으로 계속 재시도합니다. 창을 닫지 마세요','error');
+    setTimeout(_scheduleSave,Math.min(30000,2000*_saveFailCount));
+  });
+}
+// 네트워크 복구/주기적으로 미저장분 재시도
+setInterval(function(){if(_dirty&&!_saveInFlight&&auth.currentUser&&_firestoreLoaded)_scheduleSave()},15000);
+try{window.addEventListener('online',function(){if(_dirty)_scheduleSave()})}catch(e){}
 function saveData(){
   _lastLocalSave=Date.now();
   data._localTimestamp=_lastLocalSave;
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-  // Also save to Firestore (shared for all users) with retry
-  // 안전장치: Firestore 초기 로드 전이거나 clients가 비어있으면 원격 저장 차단
+  _writeLocal();
+  _dirty=true;
   if(auth.currentUser&&_firestoreLoaded){
-    if(!data.clients||data.clients.length===0){
-      console.warn('⚠️ saveData: clients가 비어있어 Firestore 저장 차단');
-      return;
-    }
-    _suppressRemote=true;
-    _saveToFirestore(0);
+    _scheduleSave();
     // 1시간마다 자동 백업 스냅샷
     if(_lastLocalSave-_lastAutoBackup>AUTO_BACKUP_INTERVAL && data.clients && data.clients.length>0){
       _lastAutoBackup=_lastLocalSave;
@@ -1785,7 +1989,7 @@ function _autoBackupToFirestore(){
   else{payload.data=rawJson;}
   db.collection('backups').doc(docId).set(payload).then(function(){
     console.log('자동 백업 저장: backups/'+docId);
-    // 7일 이전 백업 자동 삭제 (최근 168개 유지)
+    // 30일 이전 백업 자동 삭제
     _cleanOldBackups();
   }).catch(function(e){
     if(e.code==='permission-denied'||/permission/i.test(e.message||'')){
@@ -1796,7 +2000,7 @@ function _autoBackupToFirestore(){
   });
 }
 function _cleanOldBackups(){
-  var cutoff=new Date();cutoff.setDate(cutoff.getDate()-7);
+  var cutoff=new Date();cutoff.setDate(cutoff.getDate()-30);// 30일 보관
   db.collection('backups').where('createdAt','<',cutoff).get().then(function(snap){
     snap.forEach(function(doc){doc.ref.delete()});
     if(snap.size>0)console.log('오래된 백업 '+snap.size+'건 삭제');
@@ -1818,34 +2022,8 @@ function _decompressData(str){
     return JSON.parse(json);
   }catch(e){return null}
 }
-function _saveToFirestore(attempt){
-  var maxRetry=3;
-  var rawJson=JSON.stringify(data);
-  var compressed=_compressData(data);
-  var useCompressed=compressed&&compressed.length<rawJson.length;
-  var payload={
-    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-    updatedBy: auth.currentUser?auth.currentUser.email:'',
-    localTimestamp: _lastLocalSave,
-    sessionId: _sessionId,
-    compressed: useCompressed
-  };
-  if(useCompressed){payload.dataZ=compressed;}
-  else{payload.data=rawJson;}
-  db.collection('shared').doc('main').set(payload).then(function(){
-    if(attempt>0)toast('✅ 클라우드 저장 성공 (재시도 '+attempt+'회)');
-    // 저장 완료 후 2초 뒤 suppress 해제 (그 전에 오는 snapshot은 내 저장 반영 이벤트)
-    setTimeout(function(){_suppressRemote=false},2000);
-  }).catch(function(e){
-    console.error('Firestore save error (attempt '+(attempt+1)+'):',e);
-    _suppressRemote=false;
-    if(attempt<maxRetry-1){
-      setTimeout(function(){_saveToFirestore(attempt+1)},2000*(attempt+1));
-    }else{
-      toast('⚠️ 클라우드 저장 실패 (3회 시도) — 네트워크 확인 후 수동 저장 필요','error');
-    }
-  });
-}
+// (호환용) 예전 호출부 → 병합 저장으로 연결
+function _saveToFirestore(attempt){_dirty=true;_scheduleSave()}
 
 // 실시간 동기화: 다른 탭/브라우저의 변경사항을 감지
 var _realtimeErrorCount=0;
@@ -1858,38 +2036,33 @@ function setupRealtimeSync(){
     if(!doc.exists)return;
     var dd=doc.data();
     if(!dd||(!dd.data&&!dd.dataZ))return;
-    // 내가 방금 저장한 이벤트면 무시
-    if(dd.sessionId===_sessionId)return;
-    if(_suppressRemote)return;
+    // 내가 저장해서 이미 반영한 버전이면 무시 (시계 비교 대신 세션+저장순번으로 판단)
+    if(dd.sessionId===_sessionId&&(dd.seq||0)<=_lastCommittedSeq)return;
     try{
-      var remote;
-      if(dd.compressed&&dd.dataZ){remote=_decompressData(dd.dataZ);}
-      else if(dd.data){remote=JSON.parse(dd.data);}
-      if(!remote||!remote.clients)return;
+      var remote=_parseRemote(dd);
+      if(!remote)return;
+      remote=migrate(remote);
       // 원격 데이터가 비어있으면 무시 (빈 데이터로 덮어쓰기 방지)
       if(remote.clients.length===0&&data.clients&&data.clients.length>0){
         console.warn('⚠️ 실시간동기화: 원격 clients가 0건이라 무시 (로컬 '+data.clients.length+'건 유지)');
         return;
       }
-      // 원격 타임스탬프가 현재 로컬보다 낮으면 무시 (구버전 덮어쓰기 방지)
-      var remoteTs=dd.localTimestamp||0;
-      var localTs=data._localTimestamp||0;
-      if(remoteTs<=localTs)return;
-      // 원격이 로컬 대비 절반 미만이면 경고 후 무시
-      if(remote.clients.length<data.clients.length*0.5&&data.clients.length>10){
-        console.warn('⚠️ 실시간동기화: 원격 '+remote.clients.length+'건 < 로컬 '+data.clients.length+'건의 50% — 무시');
-        return;
+      // 내 미저장 변경분 + 원격 변경분 병합
+      _mergeConflicts=[];
+      try{var merged=_mergeData(_syncBase,data,remote)}finally{var _rc=_mergeConflicts;_mergeConflicts=null}
+      // 아직 저장 안 한 내 수정과 같은 칸을 상대가 바꾼 경우: 내 값이 나중 저장으로 반영됨 → 알림 + 다음 저장 때 상대에게도 전달
+      if(_rc.length){_pendingConflicts=_pendingConflicts.concat(_rc);_reportConflicts(_rc,null)}
+      var dup=_fixDupIds(merged,remote.clients);
+      _syncBase=_clone(remote);_writeBase();
+      var changed=!_jeq(merged,data);
+      data=merged;_ensureDataShape();
+      _reportIdChanges(dup);
+      _writeLocal();
+      if(!_jeq(data,remote)){_dirty=true;_scheduleSave()}
+      if(changed){
+        _safeRefresh();
+        if(dd.sessionId!==_sessionId){if(dd.conflicts&&dd.conflicts.length)_reportConflicts(dd.conflicts,dd.updatedBy||'다른 사용자');else toast('🔄 '+(dd.updatedBy||'다른 사용자')+'의 변경사항 동기화됨')}
       }
-      // 변경 적용
-      data=migrate(remote);
-      if(!data.closingData)data.closingData={};
-      if(!data.activityLog)data.activityLog=[];
-      if(!data.consultations)data.consultations=[];
-      if(!data.emailRoles)data.emailRoles={};
-      localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-      refreshAll();
-      var who=dd.updatedBy||'다른 사용자';
-      toast('🔄 '+who+'의 변경사항 동기화됨');
     }catch(e){console.error('실시간 동기화 오류:',e)}
   },function(e){
     _realtimeErrorCount++;
@@ -1927,10 +2100,28 @@ runChecklistMigration4();
 if(!data._docStatusV2){data.clients.forEach(function(c){var ds=c.docStatus||'';if(!ds)c.docStatus='미수령'});data._docStatusV2=true;saveData()}
 
 // === 활동이력 로깅 ===
+var _logOverflow=[];
+function _queueLogOverflow(arr){if(arr&&arr.length)_logOverflow=_logOverflow.concat(arr)}
+// 2,000건을 넘어 잘려 나가는 이력은 클라우드 logArchive/연-월 문서에 따로 보관 (권한 없으면 조용히 건너뜀)
+function _flushLogArchive(){
+  if(!_logOverflow.length||typeof db==='undefined'||!db||!auth.currentUser)return;
+  if(!firebase.firestore.FieldValue||!firebase.firestore.FieldValue.arrayUnion){_logOverflow=[];return}
+  var items=_logOverflow;_logOverflow=[];
+  try{
+  var byMonth={};items.forEach(function(e){var m=String(e&&e.date||'').slice(0,7)||'unknown';(byMonth[m]=byMonth[m]||[]).push(e)});
+  Object.keys(byMonth).forEach(function(m){
+    var arr=byMonth[m];
+    for(var i=0;i<arr.length;i+=400){(function(chunk){
+      db.collection('logArchive').doc(m).set({entries:firebase.firestore.FieldValue.arrayUnion.apply(null,chunk),updatedAt:firebase.firestore.FieldValue.serverTimestamp()},{merge:true})
+        .catch(function(e){if(/permission/i.test(e&&e.message||''))console.log('활동이력 보관 건너뜀 — logArchive 권한 미설정');else{console.error('활동이력 보관 실패',e);_logOverflow=_logOverflow.concat(chunk)}});
+    })(arr.slice(i,i+400))}
+  });
+  }catch(e){console.error('활동이력 보관 오류',e)}
+}
 function addLog(type,clientId,clientName,detail){
   if(!data.activityLog)data.activityLog=[];
   data.activityLog.unshift({type:type,clientId:clientId||'',clientName:clientName||'',detail:detail||'',date:new Date().toISOString(),user:auth.currentUser?auth.currentUser.email:'-'});
-  if(data.activityLog.length>2000)data.activityLog=data.activityLog.slice(0,2000);
+  if(data.activityLog.length>2000){_queueLogOverflow(data.activityLog.slice(2000));data.activityLog=data.activityLog.slice(0,2000)}
 }
 
 // ============ 탭 순서 관리 ============
@@ -2062,7 +2253,8 @@ function renderAllowedEmails(){
     return;
   }
   document.getElementById('emailMgmtCard').style.display='';
-  document.getElementById('resetCard').style.display='';
+  // 초기화 기능은 실수 방지를 위해 숨김. 꼭 필요할 때만 주소 끝에 ?maint=1 을 붙여 관리자 계정으로 접속
+  document.getElementById('resetCard').style.display=/[?&]maint=1/.test(location.search)?'':'none';
   var ci=document.getElementById('counterInfo');
   if(ci)ci.textContent='현재 카운터: 1부='+((data.counters&&data.counters['1부'])||0)+', 2부='+((data.counters&&data.counters['2부'])||0)+', 3부='+((data.counters&&data.counters['3부'])||0)+' | 업체 '+data.clients.length+'건';
   var list=(data.allowedEmails&&data.allowedEmails.length)?data.allowedEmails:ALLOWED_EMAILS;
@@ -2185,7 +2377,7 @@ function approvePending(idx){
   if(p.action==='등록'){
     // 신규 등록 승인
     var cd=p.clientData;
-    cd.id=genId(cd.type);cd.createdAt=new Date().toISOString();
+    cd.id=genId(cd.type);cd.uid=cd.uid||_newUid();cd.createdAt=new Date().toISOString();
     cd.feeHistory=[];
     if(cd.fee>0)cd.feeHistory.push({fee:cd.fee,startMonth:cd.billingStart||cd.startMonth||'',memo:'초기 기장료',date:new Date().toISOString()});
     cd.managerHistory=[];
@@ -2231,48 +2423,35 @@ async function loadFromFirestore(){
   try{
     var sharedDoc = await db.collection('shared').doc('main').get();
     if(sharedDoc.exists){
-      var sd=sharedDoc.data();
-      var d;
-      if(sd.compressed&&sd.dataZ){d=_decompressData(sd.dataZ);}
-      else if(sd.data){d=JSON.parse(sd.data);}
-      if(!d){throw new Error('원격 데이터 파싱 실패')}
-      if(d && d.clients){
-        // localStorage가 Firestore보다 최신이면 Firestore를 업데이트하고 로컬 유지
-        var localTs=data._localTimestamp||0;
-        var remoteTs=sharedDoc.data().localTimestamp||0;
-        var localCnt=(data.clients&&data.clients.length)||0;
-        var remoteCnt=(d.clients&&d.clients.length)||0;
-        // 데이터 손실 방지: 로컬이 더 최신이더라도 원격 대비 clients가 절반 미만이면 원격 사용
-        if(localTs>remoteTs && localCnt>0 && localCnt>=remoteCnt*0.5){
-          console.log('로컬 데이터가 더 최신입니다 (local:'+localTs+'/'+localCnt+'건 > remote:'+remoteTs+'/'+remoteCnt+'건). Firestore에 로컬 데이터 저장.');
-          _saveToFirestore(0);
-          refreshAll();
-          toast('로컬 데이터가 더 최신 → 클라우드에 동기화');
-        }else if(localTs>remoteTs && localCnt<remoteCnt*0.5){
-          console.warn('⚠️ 로컬 타임스탬프가 더 크지만 업체수 현저히 적음 (local:'+localCnt+' vs remote:'+remoteCnt+') — 원격 데이터 사용');
-          toast('⚠️ 로컬 데이터 이상 감지 — 클라우드 데이터로 복구','error');
-          data=migrate(d);
-          if(!data.closingData)data.closingData={};
-          if(!data.activityLog)data.activityLog=[];
-          if(!data.consultations)data.consultations=[];
-          if(!data.emailRoles)data.emailRoles={};
-          runChecklistMigration();runChecklistMigration2();runChecklistMigration3();runChecklistMigration4();
-          localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-          refreshAll();
-        }else{
-          data = migrate(d);
-          if(!data.closingData) data.closingData={};
-          if(!data.activityLog)data.activityLog=[];
-          if(!data.consultations)data.consultations=[];
-          if(!data.emailRoles)data.emailRoles={};
-          runChecklistMigration();
-          runChecklistMigration2();
-          runChecklistMigration3();
-          runChecklistMigration4();
-          localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-          refreshAll();
-          toast('클라우드에서 데이터 로드 완료');
+      var d=_parseRemote(sharedDoc.data());
+      if(d===false){
+        // 클라우드 데이터 손상: 로컬로 덮어쓰지 않고 저장 중단
+        _remoteCorrupt=true;
+        toast('⚠️ 클라우드 데이터를 읽을 수 없습니다(손상) — 클라우드 저장을 중단합니다. 관리자에게 문의하세요','error');
+      }else if(d && d.clients){
+        d=migrate(d);
+        // PC 시계(타임스탬프) 비교 대신: 마지막 동기화 기준점 대비 이 PC에서 바꾼 것만 클라우드 최신본에 병합
+        var base=_readBase();
+        var localHas=data.clients&&data.clients.length>0;
+        var merged=localHas?_mergeData(base,data,d):_clone(d);
+        if(localHas&&!base){
+          // 이전 버전 사용 PC: 클라우드 기준으로 맞추고, 이 PC의 이전 데이터는 따로 보관
+          var onlyLocal=data.clients.filter(function(c){return !d.clients.some(function(x){return x.id===c.id&&x.name===c.name})});
+          if(onlyLocal.length){try{localStorage.setItem(STORAGE_KEY+'_prevLocal',JSON.stringify(data))}catch(e){}console.warn('이 PC에만 있던 업체(보관됨):',onlyLocal.map(function(c){return c.id+' '+c.name}).join(', '))}
         }
+        var dup=_fixDupIds(merged,d.clients);
+        data=merged;_ensureDataShape();
+        runChecklistMigration();
+        runChecklistMigration2();
+        runChecklistMigration3();
+        runChecklistMigration4();
+        _syncBase=_clone(d);_writeBase();
+        _writeLocal();
+        _firestoreLoaded=true;
+        _reportIdChanges(dup);
+        if(!_jeq(data,d)){_dirty=true;_scheduleSave()}
+        refreshAll();
+        toast('클라우드에서 데이터 로드 완료');
       }
     } else {
       // shared/main이 없으면 → 기존 users/{uid}에서 마이그레이션 시도
@@ -2318,9 +2497,13 @@ async function loadFromFirestore(){
     console.error('Firestore load error:',e);
     // 로드 실패해도 로컬에 데이터가 있으면 사용 허용
     if(data.clients&&data.clients.length>0){
+      _syncBase=_readBase();// 기준점이 있으면 나중에 저장할 때 클라우드 최신본과 병합됨
       _firestoreLoaded=true;
       refreshAll();
+      if(_dirty)_scheduleSave();
     }
+    // 네트워크가 돌아오면 실시간 동기화로 최신 데이터 수신
+    try{setupRealtimeSync()}catch(er){}
     if(e.code==='permission-denied'||/permission/i.test(e.message||'')){
       toast('⚠️ 데이터 접근 권한 없음 — 관리자에게 계정 권한 확인 요청','error');
     }else{
@@ -2486,7 +2669,8 @@ auth.onAuthStateChanged(function(user){
     if(logoutArea) logoutArea.innerHTML=adminBadge+'<span style="font-size:11px;opacity:.8">'+user.email+'</span> <button class="btn-staff" onclick="doLogout()" style="font-size:10px;padding:4px 10px">로그아웃</button>';
     loadFromFirestore();
     // 관리자 로그인 시 공용 이메일 목록 동기화
-    setTimeout(function(){if(isAdmin())saveSharedEmails()},4000);
+    // ※ 이 PC 데이터에 이메일/관리자 목록이 없으면 덮어쓰지 않음 (예전: 기본값으로 공용 관리자 목록을 덮어써 다른 관리자 권한이 사라질 수 있었음)
+    setTimeout(function(){if(isAdmin()&&data.adminEmails&&data.adminEmails.length&&data.allowedEmails&&data.allowedEmails.length)saveSharedEmails()},4000);
     // 로그인 후 자동 백업 알림 체크 (3초 후)
     setTimeout(function(){checkAutoBackupReminder()},3000);
   } else {
@@ -2498,7 +2682,18 @@ auth.onAuthStateChanged(function(user){
 function W(n){return'\u20A9'+Number(n||0).toLocaleString('ko-KR')}
 function fmt(n){return n?W(n):'-'}
 function toast(m){const t=document.getElementById('toast');t.textContent=m;t.classList.add('show');setTimeout(()=>t.classList.remove('show'),2500)}
-function genId(t){data.counters[t]=(data.counters[t]||0)+1;return(t==='1부'?'1':t==='2부'?'2':'3')+'-'+data.counters[t]}
+// 업체번호 발급: 카운터와 "실제 사용 중인 최대번호" 중 큰 값 + 1 (카운터가 손상/초기화돼도 중복 없음)
+function _genIdFor(d,t){
+  var p=(t==='2부'?'2':t==='3부'?'3':'1');
+  if(!d.counters)d.counters={'1부':0,'2부':0,'3부':0};
+  var mx=0,re=new RegExp('^'+p+'-(\\d+)$');
+  (d.clients||[]).forEach(function(c){var m=re.exec(String(c.id||''));if(m)mx=Math.max(mx,Number(m[1]))});
+  (d.trash||[]).forEach(function(tr){var m=tr&&tr.client&&re.exec(String(tr.client.id||''));if(m)mx=Math.max(mx,Number(m[1]))});// 휴지통 번호도 재사용 안 함
+  var n=Math.max(d.counters[t]||0,mx)+1;
+  d.counters[t]=n;
+  return p+'-'+n;
+}
+function genId(t){return _genIdFor(data,t)}
 function autoHyphenPhone(el){var v=el.value.replace(/[^0-9]/g,'');if(v.length<=3)el.value=v;else if(v.length<=7)el.value=v.slice(0,3)+'-'+v.slice(3);else if(v.length<=11)el.value=v.slice(0,3)+'-'+v.slice(3,7)+'-'+v.slice(7);else el.value=v.slice(0,3)+'-'+v.slice(3,7)+'-'+v.slice(7,11)}
 function AC(){return data.clients.filter(c=>c.status==='활성')}
 function nowMonth(){const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1).toString().padStart(2,'0')}
@@ -2839,7 +3034,11 @@ function popDropdowns(){
   ['f_manager','f_finalConsultant','f_firstConsultant','f_trainer','filterManager','vatFilterManager','exemptFilterManager','corpFilterManager','incomeFilterManager','sincereFilterManager','dismissedFilterManager','invoiceFilterManager'].forEach(id=>{
     const el=document.getElementById(id);if(!el)return;const v=el.value;const isF=id.includes('filter')||id.includes('Filter');
     el.innerHTML=isF?'<option value="">전체담당</option>':'<option value="">선택</option>';
-    data.staff.forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;el.appendChild(o)});el.value=v;
+    // 퇴사자: 목록에서 지우지 않고 '(퇴사)' 표시. 입력칸에서는 새로 고를 수 없고, 이미 지정된 업체에서만 보임
+    data.staff.forEach(s=>{if(s.leaveDate&&!isF&&s.name!==v)return;const o=document.createElement('option');o.value=s.name;o.textContent=s.name+(s.leaveDate?' (퇴사)':'');el.appendChild(o)});
+    // 직원목록에 없는 현재값(퇴사자 등)은 선택지를 유지 → 화면 갱신 중 수정창 값이 지워지지 않게
+    if(v&&!data.staff.some(s=>s.name===v)){const o=document.createElement('option');o.value=v;o.textContent=v+' (목록에 없음)';el.appendChild(o)}
+    el.value=v;
   });
 }
 function popLinked(){var el=document.getElementById('f_linked');var dl=document.getElementById('f_linkedList');dl.innerHTML='';data.clients.filter(function(c){return c.type==='1부'&&c.status==='활성'}).forEach(function(c){var o=document.createElement('option');o.value=c.id+' '+c.name;o.setAttribute('data-id',c.id);dl.appendChild(o)})}
@@ -2936,8 +3135,28 @@ function openClientModal(ec){
     toggleOriginOffice();
     toggleSourceChannel();
     document.getElementById('f_dismissed').checked=false;
+    // 이전에 열었던 업체의 사업자정보가 새 업체에 섞이지 않도록 초기화 (예전엔 초기화 누락)
+    ['f_bizRegDate','f_bizNo','f_bizAddress','f_bizType','f_bizItem','f_bizEmail','f_dismissOther','f_newFee','f_newAdjFee','f_feeChangeMonth','f_feeChangeCustom'].forEach(function(id){var el=document.getElementById(id);if(el)el.value=''});
+    var _ecom=document.getElementById('f_ecom');if(_ecom)_ecom.selectedIndex=0;
   }
+  // 이전 저장 시 표시된 빨간 테두리 제거
+  ['f_owner','f_ownerBirth','f_entity','f_biz','f_tax','f_manager','f_fee','f_startMonth','f_billingStart','f_contractDate','f_retroApply','f_retroFee','f_retroMonths','f_sourceChannel','f_bizAddress','f_bizType','f_bizItem'].forEach(function(id){var el=document.getElementById(id);if(el)el.style.borderColor=''});
   onTypeChange();onBizChange();onTaxChange();toggleDismiss();toggleConvertedCorp();onClosingTypeChange();
+  if(ec){
+    // 목록(드롭다운)에 없는 저장값(퇴사 담당자, 엑셀로 들어온 값 등)이 수정 시 지워지지 않도록 임시 선택지 추가
+    var _selMap={f_type:'type',f_entity:'entityType',f_biz:'businessType',f_tax:'taxType',f_vatFreq:'vatFreq',f_manager:'manager',f_finalConsultant:'finalConsultant',f_firstConsultant:'firstConsultant',f_trainer:'trainer',f_sourceChannel:'sourceChannel',f_extReferral:'extReferral',f_closingType:'closingType',f_clientOrigin:'clientOrigin',f_docStatus:'docStatus'};
+    Object.keys(_selMap).forEach(function(fid){
+      var el=document.getElementById(fid),v=ec[_selMap[fid]];
+      if(!el||el.tagName!=='SELECT'||!v||el.value===v)return;
+      if(![].some.call(el.options,function(o){return o.value===v})){var o=document.createElement('option');o.value=v;o.textContent=v+' (목록에 없음)';el.appendChild(o)}
+      el.value=v;
+    });
+    if(ec.businessType==='전자상거래'&&ec.ecommerceDetail){var _e=document.getElementById('f_ecom');if(![].some.call(_e.options,function(o){return o.value===ec.ecommerceDetail})){var _o=document.createElement('option');_o.value=ec.ecommerceDetail;_o.textContent=ec.ecommerceDetail;_e.appendChild(_o)}_e.value=ec.ecommerceDetail}
+    onTypeChange();onBizChange();onTaxChange();
+    // 수정창을 연 시점의 값 기록 → 저장할 때 실제로 바꾼 칸만 반영
+    window._editUid=ec.uid||null;
+    window._editFormSnap=_readClientForm(ec.id);
+  }else{window._editUid=null;window._editFormSnap=null}
 }
 function closeClientModal(){document.getElementById('clientModal').classList.remove('show')}
 function toggleDropMenu(id){
@@ -2971,6 +3190,7 @@ function applyFeeChange(){
   var oldFee=c.fee,oldAdj=c.adjFee;
   if(!c.feeHistory)c.feeHistory=[];
   c.feeHistory.push({startMonth:changeMonth,fee:newFee,memo:reasonText+' (이전: '+W(oldFee)+(oldAdj!==newAdj?' / 조정료: '+W(oldAdj)+'→'+W(newAdj):'')+') ',date:new Date().toISOString()});
+  if((Number(oldAdj)||0)!==(Number(newAdj)||0)){(c.adjFeeHistory=c.adjFeeHistory||[]).push({adjFee:Number(newAdj)||0,prev:Number(oldAdj)||0,month:changeMonth,memo:reasonText,date:new Date().toISOString(),user:auth.currentUser?auth.currentUser.email:'-'})}
   c.fee=newFee;c.adjFee=newAdj;
   document.getElementById('f_fee').value=newFee;document.getElementById('f_adjFee').value=newAdj;
   if(reason==='월결산전환'){c.closingType='월결산';c.closingChangeDate=changeMonth;document.getElementById('f_closingType').value='월결산';document.getElementById('f_closingChangeDate').value=changeMonth}
@@ -3010,8 +3230,77 @@ function popConvertedCorp(){
   el.value=v;
 }
 
+// 업체 등록/수정 폼 → 업체 객체 (저장 시와 수정창 열 때 동일 계산 → 실제로 바뀐 칸만 저장하는 데 사용)
+function _readClientForm(editId){
+  var name=_cleanText(document.getElementById('f_name').value);
+  var type=document.getElementById('f_type').value,isDismissed=document.getElementById('f_dismissed').checked;
+  var cd={name,ownerName:document.getElementById('f_owner').value.trim(),ownerBirth:document.getElementById('f_ownerBirth').value,bizRegDate:document.getElementById('f_bizRegDate').value,bizNo:document.getElementById('f_bizNo').value.trim(),bizAddress:document.getElementById('f_bizAddress').value.trim(),bizType:document.getElementById('f_bizType').value.trim(),bizItem:document.getElementById('f_bizItem').value.trim(),bizEmail:document.getElementById('f_bizEmail').value.trim(),type,
+    entityType:document.getElementById('f_entity').value,businessType:document.getElementById('f_biz').value,
+    ecommerceDetail:document.getElementById('f_biz').value==='전자상거래'?document.getElementById('f_ecom').value:'',
+    taxType:document.getElementById('f_tax').value,
+    vatFreq:document.getElementById('f_tax').value==='부가세신고대상'?document.getElementById('f_vatFreq').value:'auto',
+    manager:document.getElementById('f_manager').value,finalConsultant:document.getElementById('f_finalConsultant').value,
+    firstConsultant:document.getElementById('f_firstConsultant').value,trainer:document.getElementById('f_trainer').value,
+    fee:Number(document.getElementById('f_fee').value)||0,adjFee:Number(document.getElementById('f_adjFee').value)||0,extraFee:Number(document.getElementById('f_extraFee').value)||0,
+    startMonth:document.getElementById('f_startMonth').value,billingStart:document.getElementById('f_billingStart').value,
+    contractDate:document.getElementById('f_contractDate').value,
+    retroApply:document.getElementById('f_retroApply').value,
+    retroFee:Number(document.getElementById('f_retroFee').value)||0,retroMonths:Number(document.getElementById('f_retroMonths').value)||0,
+    retroBillingMonth:document.getElementById('f_retroBillingMonth').value,
+    status:isDismissed?'해임':'활성',
+    dismissReason:isDismissed?(document.getElementById('f_dismissReason').value==='기타'?('기타: '+(document.getElementById('f_dismissOther').value.trim()||'기타')):document.getElementById('f_dismissReason').value):'',
+    dismissDate:isDismissed?document.getElementById('f_dismissDate').value:'',
+    closureDate:isDismissed?document.getElementById('f_closureDate').value:'',
+    convertedCorp:isDismissed&&document.getElementById('f_dismissReason').value==='법인전환'?document.getElementById('f_convertedCorp').value:'',
+    transferOffice:isDismissed&&document.getElementById('f_dismissReason').value==='이관'?document.getElementById('f_transferOffice').value.trim():'',
+    linkedTo:type==='2부'?(_resolveLinked(document.getElementById('f_linked').value).id||''):(editId?(data.clients.find(function(x){return x.id===editId})||{}).linkedTo||'':''),
+    sourceChannel:document.getElementById('f_sourceChannel').value,
+    referredBy:document.getElementById('f_referredBy').value,
+    extReferral:document.getElementById('f_extReferral').value,
+    closingType:document.getElementById('f_closingType').value,
+    closingChangeDate:document.getElementById('f_closingChangeDate').value,
+    clientOrigin:document.getElementById('f_clientOrigin').value,
+    originOffice:document.getElementById('f_clientOrigin').value==='이관'?document.getElementById('f_originOffice').value.trim():'',
+    invoiceCarry:document.getElementById('f_invoiceCarry').value,docStatus:document.getElementById('f_docStatus').value,docMemo:document.getElementById('f_docMemo').value.trim(),
+    onboardChecklist:(function(){var cl={};var ids=['katalk','hometax','flowTitle','wimembers','contract','semoReport','customerGuide','wehago','permission','wehagoIdPw','dataCollect','flowBasic','tpClient','cashReceipt','bizAccount','edi','basicUpload','hometaxConsent','cms'];ids.forEach(function(k){cl[k]=document.getElementById('f_chk_'+k).checked});return cl})(),
+    notes:document.getElementById('f_notes').value.trim(),updatedAt:new Date().toISOString()};
+  ['ownerName','bizAddress','bizType','bizItem','notes','docMemo','originOffice','transferOffice'].forEach(function(k){if(typeof cd[k]==='string')cd[k]=_cleanText(cd[k])});
+  return cd;
+}
+// 텍스트 입력값 정리: 앞뒤 공백 제거 + HTML 태그 문자(<,>) 제거 (목록 화면 깨짐/스크립트 삽입 방지)
+function _cleanText(s){return String(s==null?'':s).replace(/[<>]/g,'').trim()}
+function _normName(s){return String(s||'').replace(/\s+/g,'').replace(/\(주\)|주식회사|㈜/g,'(주)').toLowerCase()}
+// 2부 연관 1부업체 입력값 → 업체번호 ("1-5 상호", "1-5", "상호" 모두 허용)
+function _resolveLinked(v){
+  v=String(v||'').trim();if(!v)return{id:'',ok:true};
+  var tok=v.split(' ')[0];
+  if(data.clients.some(function(c){return c.id===tok}))return{id:tok,ok:true};
+  var c1=data.clients.filter(function(c){return c.type!=='2부'&&c.status==='활성'&&c.name===v});
+  if(c1.length===1)return{id:c1[0].id,ok:true};
+  var c2=data.clients.filter(function(c){return c.type!=='2부'&&_normName(c.name)===_normName(v)});
+  if(c2.length===1)return{id:c2[0].id,ok:true};
+  return{id:'',ok:false,raw:v,ambiguous:c1.length>1||c2.length>1};
+}
+var _lastRegSig=null;
 function saveClient(){
-  const name=document.getElementById('f_name').value.trim();if(!name){toast('업체명 입력');return}
+  const name=_cleanText(document.getElementById('f_name').value);if(!name){toast('업체명 입력');return}
+  // 필수 항목(저장 차단): 업체명·유형·담당자·기장료 — 해임 처리 중인 업체는 예외. 나머지는 아래에서 경고만
+  if(!document.getElementById('f_dismissed').checked){
+    var _req=[];
+    if(!document.getElementById('f_type').value)_req.push('유형(1부/2부/3부)');
+    if(!document.getElementById('f_manager').value)_req.push('담당자');
+    if(String(document.getElementById('f_fee').value).trim()==='')_req.push('기장료 (없으면 0 입력)');
+    if(_req.length){
+      ['f_type','f_manager','f_fee'].forEach(function(fid){var el=document.getElementById(fid);if(el)el.style.borderColor=(fid==='f_fee'?String(el.value).trim()==='':!el.value)?'#e53e3e':''});
+      toast('필수 항목을 입력하세요: '+_req.join(', '),'error');return;
+    }
+    // 2부 업체는 연관 1부 업체 연결 필수
+    if(document.getElementById('f_type').value==='2부'){
+      var _lv0=document.getElementById('f_linked').value.trim(),_lr0=_lv0?_resolveLinked(_lv0):null;
+      if(!_lv0){toast('2부 업체는 연관 1부 업체를 반드시 연결해야 합니다','error');return}
+      if(!_lr0.ok){toast('연관 1부 업체 "'+_lv0+'" 을(를) '+(_lr0.ambiguous?'하나로 특정할 수 없습니다 — 목록에서 "번호 상호"로 선택하세요':'찾을 수 없습니다 — 목록에서 선택하세요'),'error');return}
+    }
+  }
   var warnings=[];
   if(!document.getElementById('f_owner').value.trim())warnings.push('대표자명');
   if(!document.getElementById('f_ownerBirth').value)warnings.push('대표자 생년월일');
@@ -3038,66 +3327,83 @@ function saveClient(){
   warnings.forEach(function(w){var fid=warnFieldMap[w];if(fid){var el=document.getElementById(fid);if(el)el.style.borderColor='#e53e3e'}});
   if(warnings.length>0){if(!confirm('⚠️ 아래 '+warnings.length+'개 항목이 미입력 상태입니다:\n\n• '+warnings.join('\n• ')+'\n\n이대로 저장하시겠습니까?'))return}
   const editId=document.getElementById('editId').value,type=document.getElementById('f_type').value,isDismissed=document.getElementById('f_dismissed').checked;
+  // 기장료 음수 차단
+  if(Number(document.getElementById('f_fee').value)<0||Number(document.getElementById('f_adjFee').value)<0){toast('기장료/조정료는 0 이상으로 입력하세요');return}
+  // 추가 확인 항목 (값은 있지만 이상한 경우)
+  var checks=[];
+  var _sm=document.getElementById('f_startMonth').value,_bs=document.getElementById('f_billingStart').value;
+  if(_sm&&_bs&&_bs<_sm)checks.push('기장료 출금시작월('+_bs+')이 기장계약 시작월('+_sm+')보다 빠릅니다');
+  var _bizNo=document.getElementById('f_bizNo').value.replace(/[^0-9]/g,'');
+  if(_bizNo&&_bizNo.length!==10)checks.push('사업자번호가 10자리가 아닙니다 ('+_bizNo.length+'자리)');
+  if(type==='2부'){
+    var _lv=document.getElementById('f_linked').value.trim();
+    if(!_lv)checks.push('2부업체인데 연관 1부업체가 비어 있습니다');
+    else{var _lr=_resolveLinked(_lv);if(!_lr.ok)checks.push('연관 1부업체 "'+_lv+'" 을(를) '+(_lr.ambiguous?'하나로 특정할 수 없습니다(같은 이름 여러 개) — "번호 상호" 형식으로 선택하세요':'찾을 수 없습니다')+' → 연결 없이 저장됩니다')}
+  }
   // 중복 업체 경고 (신규 등록 시)
   if(!editId){
-    var dupName=data.clients.filter(function(c){return c.name===name&&c.status==='활성'});
-    var ownerVal=document.getElementById('f_owner').value.trim();
-    var dupOwner=ownerVal?data.clients.filter(function(c){return c.ownerName===ownerVal&&c.status==='활성'&&c.name!==name}):[];
+    var _nn=_normName(name);
+    var dupName=data.clients.filter(function(c){return _normName(c.name)===_nn&&c.status==='활성'});
+    var dupDismissed=data.clients.filter(function(c){return _normName(c.name)===_nn&&c.status!=='활성'});
+    var ownerVal=_cleanText(document.getElementById('f_owner').value);
+    var dupOwner=ownerVal?data.clients.filter(function(c){return c.ownerName===ownerVal&&c.status==='활성'&&_normName(c.name)!==_nn}):[];
+    var dupBiz=_bizNo?data.clients.filter(function(c){return c.bizNo&&String(c.bizNo).replace(/[^0-9]/g,'')===_bizNo}):[];
     var dupMsg='';
     if(dupName.length)dupMsg+='⚠️ 동일 업체명 "'+name+'" 이(가) 이미 등록되어 있습니다.\n   → '+dupName.map(function(c){return c.id+' '+c.name+' ('+c.type+'/담당:'+( c.manager||'-')+')'}).join('\n   → ')+'\n\n';
+    if(dupDismissed.length)dupMsg+='⚠️ 같은 이름의 해임 업체가 있습니다. 재수임이면 새로 등록하지 말고 기존 업체를 수정해서 해임 해제하세요.\n   → '+dupDismissed.map(function(c){return c.id+' '+c.name+' ('+c.status+(c.dismissReason?'/'+c.dismissReason:'')+')'}).join('\n   → ')+'\n\n';
+    if(dupBiz.length)dupMsg+='⚠️ 같은 사업자번호('+_bizNo+')로 등록된 업체가 있습니다.\n   → '+dupBiz.map(function(c){return c.id+' '+c.name+' ('+c.status+')'}).join('\n   → ')+'\n\n';
     if(dupOwner.length)dupMsg+='⚠️ 동일 대표자 "'+ownerVal+'" 의 다른 업체가 있습니다.\n   → '+dupOwner.map(function(c){return c.id+' '+c.name+' (대표:'+c.ownerName+')'}).join('\n   → ')+'\n\n';
     if(dupMsg){if(!confirm(dupMsg+'그래도 등록하시겠습니까?'))return}
   }
+  if(checks.length){if(!confirm('⚠️ 확인이 필요한 항목:\n\n• '+checks.join('\n• ')+'\n\n이대로 저장하시겠습니까?'))return}
   if(isDismissed&&document.getElementById('f_dismissReason').value==='법인전환'&&!document.getElementById('f_convertedCorp').value){toast('법인전환 시 전환된 법인을 선택해주세요');return}
   // 거래 1년 미만 해임 경고 (기존 활성→해임 전환 시)
   if(isDismissed&&editId){var _ec=data.clients.find(function(x){return x.id===editId});if(_ec&&_ec.status==='활성'){var _sYM=document.getElementById('f_billingStart').value||document.getElementById('f_startMonth').value||'';var _dYM=document.getElementById('f_dismissDate').value||'';var _dm=calcDealMonths(_sYM,_dYM);if(_dm>=0&&_dm<12){if(!confirm('⚠️ 계약 1년 미만인 업체입니다 ('+_dm+'개월)\n정말 해임처리 하시겠습니까?'))return}}}
-  const cd={name,ownerName:document.getElementById('f_owner').value.trim(),ownerBirth:document.getElementById('f_ownerBirth').value,bizRegDate:document.getElementById('f_bizRegDate').value,bizNo:document.getElementById('f_bizNo').value.trim(),bizAddress:document.getElementById('f_bizAddress').value.trim(),bizType:document.getElementById('f_bizType').value.trim(),bizItem:document.getElementById('f_bizItem').value.trim(),bizEmail:document.getElementById('f_bizEmail').value.trim(),type,
-    entityType:document.getElementById('f_entity').value,businessType:document.getElementById('f_biz').value,
-    ecommerceDetail:document.getElementById('f_biz').value==='전자상거래'?document.getElementById('f_ecom').value:'',
-    taxType:document.getElementById('f_tax').value,
-    vatFreq:document.getElementById('f_tax').value==='부가세신고대상'?document.getElementById('f_vatFreq').value:'auto',
-    manager:document.getElementById('f_manager').value,finalConsultant:document.getElementById('f_finalConsultant').value,
-    firstConsultant:document.getElementById('f_firstConsultant').value,trainer:document.getElementById('f_trainer').value,
-    fee:Number(document.getElementById('f_fee').value)||0,adjFee:Number(document.getElementById('f_adjFee').value)||0,extraFee:Number(document.getElementById('f_extraFee').value)||0,
-    startMonth:document.getElementById('f_startMonth').value,billingStart:document.getElementById('f_billingStart').value,
-    contractDate:document.getElementById('f_contractDate').value,
-    retroApply:document.getElementById('f_retroApply').value,
-    retroFee:Number(document.getElementById('f_retroFee').value)||0,retroMonths:Number(document.getElementById('f_retroMonths').value)||0,
-    retroBillingMonth:document.getElementById('f_retroBillingMonth').value,
-    status:isDismissed?'해임':'활성',
-    dismissReason:isDismissed?(document.getElementById('f_dismissReason').value==='기타'?('기타: '+(document.getElementById('f_dismissOther').value.trim()||'기타')):document.getElementById('f_dismissReason').value):'',
-    dismissDate:isDismissed?document.getElementById('f_dismissDate').value:'',
-    closureDate:isDismissed?document.getElementById('f_closureDate').value:'',
-    convertedCorp:isDismissed&&document.getElementById('f_dismissReason').value==='법인전환'?document.getElementById('f_convertedCorp').value:'',
-    transferOffice:isDismissed&&document.getElementById('f_dismissReason').value==='이관'?document.getElementById('f_transferOffice').value.trim():'',
-    linkedTo:type==='2부'?(function(){var v=document.getElementById('f_linked').value.trim();if(!v)return '';var sp=v.split(' ');return sp[0]||v})():(editId?(data.clients.find(function(x){return x.id===editId})||{}).linkedTo||'':''),
-    sourceChannel:document.getElementById('f_sourceChannel').value,
-    referredBy:document.getElementById('f_referredBy').value,
-    extReferral:document.getElementById('f_extReferral').value,
-    closingType:document.getElementById('f_closingType').value,
-    closingChangeDate:document.getElementById('f_closingChangeDate').value,
-    clientOrigin:document.getElementById('f_clientOrigin').value,
-    originOffice:document.getElementById('f_clientOrigin').value==='이관'?document.getElementById('f_originOffice').value.trim():'',
-    invoiceCarry:document.getElementById('f_invoiceCarry').value,docStatus:document.getElementById('f_docStatus').value,docMemo:document.getElementById('f_docMemo').value.trim(),
-    onboardChecklist:(function(){var cl={};var ids=['katalk','hometax','flowTitle','wimembers','contract','semoReport','customerGuide','wehago','permission','wehagoIdPw','dataCollect','flowBasic','tpClient','cashReceipt','bizAccount','edi','basicUpload','hometaxConsent','cms'];ids.forEach(function(k){cl[k]=document.getElementById('f_chk_'+k).checked});return cl})(),
-    notes:document.getElementById('f_notes').value.trim(),updatedAt:new Date().toISOString()};
+  let cd=_readClientForm(editId);
   // 등록/수정 실행 (모든 계정 승인 없이 바로 처리)
   if(editId){
-    const i=data.clients.findIndex(c=>c.id===editId);
+    // 수정창을 연 뒤 번호가 바뀌었을 수 있으므로 내부 고유키(uid)로 먼저 찾음
+    var i=window._editUid?data.clients.findIndex(function(c){return c.uid===window._editUid}):-1;
+    if(i<0)i=data.clients.findIndex(c=>c.id===editId&&(!window._editUid||!c.uid));
+    if(i<0){toast('⚠️ 이 업체는 다른 사용자가 삭제했거나 찾을 수 없어 저장하지 않았습니다. 목록을 확인해 주세요','error');closeClientModal();refreshAll();return}
     if(i>=0){
       const old=data.clients[i];
+      // 수정창을 연 뒤 "내가 실제로 바꾼 칸"만 반영 → 그 사이 다른 사용자가 바꾼 칸(기장료·체크리스트 등)은 보존
+      var _snap=window._editFormSnap||null;
+      if(_snap){
+        var patched={};
+        Object.keys(cd).forEach(function(k){
+          if(k==='updatedAt')return;
+          if(k==='onboardChecklist'){
+            var o=_clone(old.onboardChecklist||{}),s0=_snap.onboardChecklist||{};
+            Object.keys(cd.onboardChecklist||{}).forEach(function(ck){if(cd.onboardChecklist[ck]!==s0[ck])o[ck]=cd.onboardChecklist[ck]});
+            patched[k]=o;return;
+          }
+          patched[k]=_jeq(cd[k],_snap[k])?old[k]:cd[k];
+        });
+        patched.updatedAt=cd.updatedAt;
+        cd=patched;
+      }
       // 해임 → 활성 전환 감지: 재수임 모달
       if(old.status==='해임'&&cd.status==='활성'){
-        window._recontractData={cd:cd,oldIdx:i};
+        window._recontractData={cd:cd,oldIdx:i,uid:old.uid};
         openRecontractModal(old);
         return;
       }
       // 기장료 변경 감지 → feeHistory에 추가
       if(cd.fee!==old.fee&&cd.fee>0){
         if(!old.feeHistory)old.feeHistory=[];
-        old.feeHistory.push({fee:cd.fee,startMonth:cd.billingStart||cd.startMonth||nowMonth(),memo:'기장료 변경 ('+W(old.fee)+' → '+W(cd.fee)+')',date:new Date().toISOString()});
+        // 적용월: 이번 달부터 (예전: 계약 시작월로 기록 → 과거 달 청구액까지 소급 변경되는 문제). 출금 시작이 미래면 그 달부터
+        var _fcm=nowMonth(),_fbs=cd.billingStart||cd.startMonth||'';
+        old.feeHistory.push({fee:cd.fee,startMonth:(_fbs&&_fbs>_fcm)?_fbs:_fcm,memo:'기장료 변경 ('+W(old.fee)+' → '+W(cd.fee)+')',date:new Date().toISOString()});
         cd.feeHistory=old.feeHistory;
       }else{cd.feeHistory=old.feeHistory||[]}
+      // 조정료 변경 감지 → adjFeeHistory에 추가
+      if((Number(cd.adjFee)||0)!==(Number(old.adjFee)||0)){
+        if(!old.adjFeeHistory)old.adjFeeHistory=[];
+        old.adjFeeHistory.push({adjFee:Number(cd.adjFee)||0,prev:Number(old.adjFee)||0,month:nowMonth(),memo:'업체 수정',date:new Date().toISOString(),user:auth.currentUser?auth.currentUser.email:'-'});
+        cd.adjFeeHistory=old.adjFeeHistory;
+      }else if(old.adjFeeHistory){cd.adjFeeHistory=old.adjFeeHistory}
       // 담당자 변경 감지 → managerHistory에 추가
       if(cd.manager&&cd.manager!==old.manager){
         if(!old.managerHistory)old.managerHistory=[];
@@ -3150,7 +3456,11 @@ function saveClient(){
     }
     toast('수정완료');
   }else{
-    cd.id=genId(type);cd.createdAt=new Date().toISOString();
+    // 같은 내용 연속 저장(더블클릭/오류 후 재클릭) 방지
+    var _sig=name+'|'+cd.ownerName+'|'+cd.fee+'|'+type;
+    if(_lastRegSig&&_lastRegSig.sig===_sig&&Date.now()-_lastRegSig.t<5000&&data.clients.some(function(c){return c.uid===_lastRegSig.uid})){toast('이미 등록된 업체입니다 ('+_lastRegSig.id+')');closeClientModal();return}
+    cd.id=genId(type);cd.uid=_newUid();cd.createdAt=new Date().toISOString();
+    _lastRegSig={sig:_sig,t:Date.now(),uid:cd.uid,id:cd.id};
     cd.feeHistory=[];
     if(cd.fee>0)cd.feeHistory.push({fee:cd.fee,startMonth:cd.billingStart||cd.startMonth||'',memo:'초기 기장료',date:new Date().toISOString()});
     cd.managerHistory=[];
@@ -3269,6 +3579,8 @@ function confirmRecontract(){
   var adjFee=Number(document.getElementById('rc_adjFee').value)||0;
   var mgr=document.getElementById('rc_manager').value;
 
+  // 재수임 창을 연 사이 동기화로 순서가 바뀌어도 같은 업체를 찾도록 uid 사용
+  if(rd.uid){var _ri=data.clients.findIndex(function(c){return c.uid===rd.uid});if(_ri<0){toast('⚠️ 업체를 찾을 수 없습니다 (다른 사용자가 삭제)');return}rd.oldIdx=_ri}
   var old=data.clients[rd.oldIdx];
   var cd=rd.cd;
 
@@ -3748,7 +4060,7 @@ function renderClients(){
   const tb=document.getElementById('clientTable');
   // Update bulk manager dropdown
   const bm=document.getElementById('bulkManager');
-  if(bm){bm.innerHTML='<option value="">선택</option>';data.staff.forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;bm.appendChild(o)})}
+  if(bm){bm.innerHTML='<option value="">선택</option>';data.staff.filter(s=>!s.leaveDate).forEach(s=>{const o=document.createElement('option');o.value=s.name;o.textContent=s.name;bm.appendChild(o)})}
   if(!list.length){tb.innerHTML='<tr><td colspan="18" style="text-align:center;padding:24px;color:#a0aec0">없음</td></tr>';return}
   if(clientSortReverse)list.reverse();
   // 1부-2부 연관 업체 그룹핑: 대표업체 뒤에 연결된 업체를 바로 붙여서 표시
@@ -3807,7 +4119,7 @@ function renderClients(){
     var groupBadge=hasLinked?'<br><span style="font-size:9px;color:#1A66FF">📎 그룹</span>':'';
     return'<tr style="'+rowStyle+'"><td style="'+tdFirstExtra+'"><input type="checkbox" class="client-cb" data-id="'+c.id+'" '+chk+' onchange="toggleSelectClient(\''+c.id+'\',this.checked)"></td>'
     +'<td><strong>'+c.id+'</strong>'+linkedBadge+groupBadge+'</td>'
-    +'<td style="cursor:pointer" onclick="viewClient(\''+c.id+'\')">'+c.name+(function(){if(c.status!=='활성')return '';var warns=[];if(!c.ownerName)warns.push('대표자명');if(!c.ownerBirth)warns.push('생년월일');if(!c.bizRegDate)warns.push('사업자등록일');if(!c.manager)warns.push('담당자');if(c.type==='1부'){if(!c.fee)warns.push('기장료');if(!c.adjFee)warns.push('조정료')}if(c.type==='2부'&&!c.extraFee)warns.push('기타수수료');return warns.length?'<br><span style="font-size:9px;color:#e53e3e;font-weight:600">⚠ '+warns.join(', ')+' 미입력</span>':''})()+'</td><td>'+(c.ownerName||'-')+'</td><td><span class="badge '+typeBadge(c.type)+'">'+c.type+'</span></td>'
+    +'<td style="cursor:pointer" onclick="viewClient(\''+c.id+'\')">'+c.name+((!c.bizNo||!String(c.bizNo).replace(/[^0-9]/g,''))&&!c.bizRegDate&&c.status==='활성'?' <span style="font-size:9px;background:#fefcbf;color:#975a16;padding:1px 4px;border-radius:3px;font-weight:600">설립중</span>':'')+(function(){if(c.status!=='활성')return '';var warns=[];if(!c.ownerName)warns.push('대표자명');if(!c.ownerBirth)warns.push('생년월일');if(!c.bizRegDate)warns.push('사업자등록일');if(!c.manager)warns.push('담당자');if(c.type==='1부'){if(!c.fee)warns.push('기장료');if(!c.adjFee)warns.push('조정료')}if(c.type==='2부'&&!c.extraFee)warns.push('기타수수료');return warns.length?'<br><span style="font-size:9px;color:#e53e3e;font-weight:600">⚠ '+warns.join(', ')+' 미입력</span>':''})()+'</td><td>'+(c.ownerName||'-')+'</td><td><span class="badge '+typeBadge(c.type)+'">'+c.type+'</span></td>'
     +'<td>'+c.entityType+'</td><td>'+bizLabel(c)+'</td><td>'+taxBadge(c)+'</td><td>'+vf+'</td>'
     +'<td>'+(c.manager||'-')+'</td><td style="text-align:right">'+fmt(c.fee)+'</td><td style="text-align:right">'+fmt(c.adjFee)+'</td>'
     +'<td style="text-align:right">'+(c.extraFee?fmt(c.extraFee):'-')+'</td>'
@@ -3971,6 +4283,7 @@ function confirmFeeMini(){
   var oldFee=c.fee,oldAdj=c.adjFee;
   if(!c.feeHistory)c.feeHistory=[];
   c.feeHistory.push({startMonth:month,fee:newFee,memo:reasonText+' (이전: '+W(oldFee)+(oldAdj!==newAdj?' / 조정료: '+W(oldAdj)+'→'+W(newAdj):'')+') ',date:new Date().toISOString()});
+  if((Number(oldAdj)||0)!==(Number(newAdj)||0)){(c.adjFeeHistory=c.adjFeeHistory||[]).push({adjFee:Number(newAdj)||0,prev:Number(oldAdj)||0,month:month,memo:reasonText,date:new Date().toISOString(),user:auth.currentUser?auth.currentUser.email:'-'})}
   c.fee=newFee;c.adjFee=newAdj;
   if(reason==='월결산전환'){c.closingType='월결산';c.closingChangeDate=month}
   if(reason==='분기결산전환'){c.closingType='분기결산';c.closingChangeDate=month}
@@ -5376,10 +5689,12 @@ function handleExcelUpload(input){
       var idx=0;
       var nowStr=new Date().toISOString();
       // 기존 업체 매칭용 인덱스 (사업자번호, 업체명)
-      var bizNoMap={},nameMap={};
+      var bizNoMap={},nameMap={},_dupBiz={},_dupName={};
       data.clients.forEach(function(c){
         if(c.bizNo&&c.bizNo.trim())bizNoMap[c.bizNo.replace(/[^0-9]/g,'')]=c;
         if(c.name&&c.name.trim())nameMap[c.name.trim()]=c;
+        if(c.bizNo&&c.bizNo.trim()){var _bk=c.bizNo.replace(/[^0-9]/g,'');_dupBiz[_bk]=(_dupBiz[_bk]||0)+1}
+        if(c.name&&c.name.trim())_dupName[c.name.trim()]=(_dupName[c.name.trim()]||0)+1;
       });
 
       // 엑셀 날짜 변환 (시리얼넘버/Date객체/문자열 모두 처리 → YYYY-MM-DD)
@@ -5437,7 +5752,7 @@ function handleExcelUpload(input){
           var billingStart=String(r['출금시작월(YYYY-MM)']||'').trim();
 
           var cd={
-            id:genId(type), name:name, ownerName:String(r['대표자명']||'').trim(),
+            id:'', uid:_newUid(), name:name, ownerName:String(r['대표자명']||'').trim(),
             ownerBirth:String(r['생년월일(6자리)']||'').trim().replace(/[^0-9]/g,'').slice(0,6),
             bizRegDate:parseExcelDate(r['사업자등록일(YYYY-MM-DD)']||r['사업자등록일']),
             type:type, entityType:entity,
@@ -5474,8 +5789,13 @@ function handleExcelUpload(input){
           // 기존 업체 매칭: 사업자번호 우선, 없으면 업체명으로 매칭
           var bizNoClean=cd.bizNo?cd.bizNo.replace(/[^0-9]/g,''):'';
           var existing=null;
-          if(bizNoClean&&bizNoMap[bizNoClean])existing=bizNoMap[bizNoClean];
-          else if(nameMap[name])existing=nameMap[name];
+          if(bizNoClean&&bizNoMap[bizNoClean]){
+            if(_dupBiz[bizNoClean]>1){errors.push((i+2)+'행: '+name+' — 같은 사업자번호('+bizNoClean+') 업체가 '+_dupBiz[bizNoClean]+'개라 매칭 보류 (직접 확인 필요)');continue}
+            existing=bizNoMap[bizNoClean];
+          }else if(nameMap[name]){
+            if(_dupName[name]>1){errors.push((i+2)+'행: '+name+' — 같은 이름 업체가 '+_dupName[name]+'개라 매칭 보류 (사업자번호를 넣거나 직접 확인)');continue}
+            existing=nameMap[name];
+          }
           if(existing){
             // 기존 업체에 빈 필드만 업데이트
             var updateFields=['ownerName','ownerBirth','bizRegDate','manager','bizNo','bizAddress','bizType','bizItem','bizEmail','notes','contractDate','startMonth','billingStart','ecommerceDetail','closingType','retroApply','retroFee','retroMonths','retroBillingMonth','clientOrigin','originOffice','sourceChannel','referredBy','extReferral','finalConsultant','firstConsultant','trainer','linkedTo'];
@@ -5500,6 +5820,7 @@ function handleExcelUpload(input){
             existing.updatedAt=nowStr;
             updated++;
           }else{
+            cd.id=genId(type);// 기존 업체와 매칭되지 않은 경우에만 번호 발급
             data.clients.push(cd);added++;
             // 새로 추가된 업체도 인덱스에 등록
             if(bizNoClean)bizNoMap[bizNoClean]=cd;
@@ -5521,19 +5842,10 @@ function handleExcelUpload(input){
           // 완료: localStorage 저장 (Firestore는 별도)
           if(textEl)textEl.textContent='💾 저장 중...';
           setTimeout(function(){
-            localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-            // Firestore 저장 (비동기)
-            if(auth.currentUser){
-              db.collection('shared').doc('main').set({
-                data:JSON.stringify(data),
-                updatedAt:firebase.firestore.FieldValue.serverTimestamp(),
-                updatedBy:auth.currentUser.email||''
-              }).then(function(){
-                console.log('Firestore bulk save OK');
-              }).catch(function(e){console.error('Firestore bulk save error:',e)});
-            }
             // 활동이력 1건만 추가
             addLog('등록','BULK','일괄등록',(added?added+'건 신규등록':'')+(updated?' '+updated+'건 정보업데이트':''));
+            // 저장: 일반 저장과 같은 병합 저장 사용 (예전: 타임스탬프 없이 통째 덮어쓰기 → 다른 사용자에게 반영 안 되고 덮어써짐)
+            saveData();
             // 진행률 표시 제거 후 화면 갱신
             var pe=document.getElementById('bulkProgress');if(pe)pe.remove();
             refreshAll();
@@ -5541,9 +5853,9 @@ function handleExcelUpload(input){
             if(added)msg+=added+'건 신규등록';
             if(updated)msg+=(added?' / ':'')+updated+'건 기존업체 정보업데이트';
             if(!added&&!updated)msg+='변경사항 없음';
-            if(errors.length)msg+='\n⚠️ 오류 '+errors.length+'건';
+            if(errors.length)msg+='\n⚠️ 확인 필요 '+errors.length+'건';
             toast(msg);
-            if(errors.length)alert('등록 오류:\n'+errors.join('\n'));
+            if(errors.length)alert('아래 행은 등록·수정하지 않았습니다 (확인 필요):\n'+errors.join('\n'));
           },50);
         }
       }
@@ -5692,18 +6004,60 @@ function confirmGaniPogi(){
   toast(cnt+'건 간이과세자 포기 처리 완료');
 }
 
+// ── 휴지통 (삭제 업체 30일 보관) ──
+var TRASH_DAYS=30;
+function _purgeTrash(){
+  if(!Array.isArray(data.trash))return;
+  var cut=new Date();cut.setDate(cut.getDate()-TRASH_DAYS);var cs=cut.toISOString();
+  data.trash=data.trash.filter(function(t){return t&&t.client&&String(t.deletedAt||'')>=cs});
+}
+function renderTrash(){
+  var card=document.getElementById('trashCard');if(!card)return;
+  if(!isAdmin()){card.style.display='none';return}
+  card.style.display='';
+  var list=(data.trash||[]).filter(function(t){return t&&t.client});
+  var cnt=document.getElementById('trashCount');if(cnt)cnt.textContent=list.length?list.length+'건':'';
+  var box=document.getElementById('trashList');if(!box)return;
+  if(!list.length){box.innerHTML='<div style="color:#94a3b8;font-size:12px;padding:8px">휴지통이 비어 있습니다</div>';return}
+  var e=function(v){return String(v==null?'':v).replace(/[&<>"']/g,function(ch){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]})};
+  box.innerHTML='<div class="TC2"><table><thead><tr><th>삭제일</th><th>번호</th><th>업체명</th><th>담당</th><th>삭제한 사람</th><th style="width:70px"></th></tr></thead><tbody>'
+    +list.map(function(t){var c=t.client,d=String(t.deletedAt||'').slice(0,10);
+      return '<tr><td>'+e(d)+'</td><td>'+e(c.id)+'</td><td>'+e(c.name)+'</td><td>'+e(c.manager||'-')+'</td><td>'+e(t.deletedBy||'-')+'</td><td><button class="btn btn-xs btn-primary" data-tuid="'+e(t.uid)+'" onclick="restoreFromTrash(this.getAttribute(\'data-tuid\'))">되살리기</button></td></tr>'}).join('')
+    +'</tbody></table></div>';
+}
+function restoreFromTrash(tuid){
+  if(!isAdmin()){toast('🔒 관리자만 되살릴 수 있습니다');return}
+  var i=(data.trash||[]).findIndex(function(t){return t.uid===tuid});if(i<0){toast('휴지통에서 찾을 수 없습니다');return}
+  var c=_clone(data.trash[i].client);
+  if(data.clients.some(function(x){return x.uid&&x.uid===c.uid})){data.trash.splice(i,1);saveData();renderTrash();toast('이미 목록에 있는 업체입니다');return}
+  var oldId=c.id;
+  if(data.clients.some(function(x){return x.id===c.id}))c.id=_genIdFor(data,c.type||'1부');
+  data.clients.push(c);data.trash.splice(i,1);
+  addLog('수정',c.id,c.name,'휴지통에서 되살림'+(oldId!==c.id?' (번호 '+oldId+' → '+c.id+')':''));
+  saveData();refreshAll();toast('✅ '+c.name+' 되살림 ('+c.id+')');
+}
 function bulkDeleteClients(){
   if(!canEdit()){toast('🔒 권한이 없습니다');return}
+  // 삭제는 관리자만. 일반 직원은 업체 수정 → '해임' 처리
+  if(!isAdmin()){toast('🔒 업체 삭제는 관리자만 할 수 있습니다. 거래가 끝난 업체는 수정 화면에서 해임 처리해 주세요','error');return}
   if(!selectedClients.size)return;
   var names=[];selectedClients.forEach(function(id){var c=data.clients.find(function(x){return x.id===id});if(c)names.push(c.name)});
-  if(!confirm(selectedClients.size+'개 업체를 삭제하시겠습니까?\n\n'+names.join(', ')))return;
+  if(!confirm(selectedClients.size+'개 업체를 삭제하시겠습니까?\n(휴지통에 30일 보관되며 관리자 화면에서 되살릴 수 있습니다)\n\n'+names.join(', ')))return;
+  if(!data.trash)data.trash=[];
+  var _now=new Date().toISOString(),_by=auth.currentUser?auth.currentUser.email:'-';
   selectedClients.forEach(function(id){
     var c=data.clients.find(function(x){return x.id===id});
-    if(c)addLog('삭제',c.id,c.name,c.type+'/'+(c.entityType||'-')+' · 담당:'+(c.manager||'-')+' · 기장료:'+W(c.fee));
+    if(c){
+      addLog('삭제',c.id,c.name,c.type+'/'+(c.entityType||'-')+' · 담당:'+(c.manager||'-')+' · 기장료:'+W(c.fee)+' (휴지통 보관)');
+      data.trash.unshift({uid:'T:'+(c.uid||c.id)+':'+_now,deletedAt:_now,deletedBy:_by,client:_clone(c)});
+    }
     var idx=data.clients.findIndex(function(x){return x.id===id});
     if(idx>=0)data.clients.splice(idx,1);
   });
-  reindexClientIds();
+  _purgeTrash();
+  // ※ 삭제 후 번호 자동 재정렬(reindexClientIds) 중단:
+  //   재정렬하면 뒤 번호 업체들의 번호가 전부 당겨져서, 다른 사용자 화면/열린 수정창/소개업체·법인전환·추가발행 참조가
+  //   엉뚱한 업체를 가리키게 됨("상호명이 갑자기 바뀌는" 현상의 원인). 삭제된 번호는 비워두고 재사용하지 않음.
   saveData();selectedClients.clear();updateBulkBar();refreshAll();toast(names.length+'개 업체 삭제 완료');
 }
 
@@ -5869,10 +6223,12 @@ function handleDismissExcelUpload(input){
       var rows=XLSX.utils.sheet_to_json(ws,{defval:''});
       if(!rows.length){toast('데이터가 없습니다');return}
       // 매칭용 인덱스
-      var bizNoMap={},nameMap={};
+      var bizNoMap={},nameMap={},_dupBiz={},_dupName={};
       data.clients.forEach(function(c){
         if(c.bizNo&&c.bizNo.trim())bizNoMap[c.bizNo.replace(/[^0-9]/g,'')]=c;
         if(c.name&&c.name.trim())nameMap[c.name.trim()]=c;
+        if(c.bizNo&&c.bizNo.trim()){var _bk=c.bizNo.replace(/[^0-9]/g,'');_dupBiz[_bk]=(_dupBiz[_bk]||0)+1}
+        if(c.name&&c.name.trim())_dupName[c.name.trim()]=(_dupName[c.name.trim()]||0)+1;
       });
       var matched=[],notFound=[];
       var today=new Date().toISOString().slice(0,10);
@@ -5884,8 +6240,13 @@ function handleDismissExcelUpload(input){
         var closureDate=String(r['폐업일']||r['휴업일']||'').trim();
         if(!name&&!bizNo){notFound.push((i+2)+'행: 업체명/사업자번호 없음');return}
         var c=null;
-        if(bizNo&&bizNoMap[bizNo])c=bizNoMap[bizNo];
-        else if(name&&nameMap[name])c=nameMap[name];
+        if(bizNo&&bizNoMap[bizNo]){
+          if(_dupBiz[bizNo]>1){notFound.push((i+2)+'행: '+(name||bizNo)+' - 같은 사업자번호 업체 '+_dupBiz[bizNo]+'개, 매칭 보류');return}
+          c=bizNoMap[bizNo];
+        }else if(name&&nameMap[name]){
+          if(_dupName[name]>1){notFound.push((i+2)+'행: '+name+' - 같은 이름 업체 '+_dupName[name]+'개, 매칭 보류 (사업자번호로 지정)');return}
+          c=nameMap[name];
+        }
         if(!c){notFound.push((i+2)+'행: '+( name||bizNo)+' - 매칭 업체 없음');return}
         if(c.status!=='활성'){notFound.push((i+2)+'행: '+c.name+' - 이미 해임상태');return}
         matched.push({client:c,reason:reason||'기타',dismissDate:dismissDate||today.slice(0,7),closureDate:closureDate||today});
@@ -6527,6 +6888,14 @@ function openFeeModal(ids){
 function closeFeeModal(){document.getElementById('feeModal').classList.remove('show');feeChangeTargets=[]}
 
 function renderFeeHistory(c){
+  _renderFeeHistoryBase(c);
+  // 조정료 변경 이력 (있을 때만)
+  var el=document.getElementById('feeHistoryList');if(!el||!c||!c.adjFeeHistory||!c.adjFeeHistory.length)return;
+  var h=c.adjFeeHistory.slice().sort(function(a,b){return String(b.date||'').localeCompare(String(a.date||''))});
+  el.insertAdjacentHTML('beforeend','<div style="font-size:11px;font-weight:600;color:#805ad5;margin:10px 0 6px">조정료 변경 이력</div><table style="font-size:11px;width:100%"><thead><tr><th>적용월</th><th>조정료</th><th>이전</th><th>사유</th><th>변경일시</th></tr></thead><tbody>'
+    +h.map(function(x){return '<tr><td>'+_cleanText(x.month||'-')+'</td><td style="text-align:right;font-weight:600">'+W(x.adjFee)+'</td><td style="text-align:right">'+W(x.prev)+'</td><td>'+_cleanText(x.memo||'-')+'</td><td style="font-size:9px;color:#718096">'+(x.date?new Date(x.date).toLocaleString('ko-KR'):'-')+'</td></tr>'}).join('')+'</tbody></table>');
+}
+function _renderFeeHistoryBase(c){
   const el=document.getElementById('feeHistoryList');
   if(!c.feeHistory||!c.feeHistory.length){el.innerHTML='<div style="color:#a0aec0;font-size:11px">변경 이력 없음</div>';return}
   const sorted=[...c.feeHistory].sort((a,b)=>(b.startMonth||'').localeCompare(a.startMonth||''));
@@ -6817,6 +7186,7 @@ function restoreData(input){
       // _backupMeta는 제거
       delete parsed._backupMeta;
       data=migrate(parsed);
+      _forceReplaceNext=true;// 복원은 병합이 아니라 전체 교체
       saveData();refreshAll();
       toast('✅ 복원 완료! '+getBackupSummary(data).join(' · '));
     }catch(ex){toast('파일 읽기 오류: '+ex.message)}
@@ -6850,8 +7220,9 @@ function showCloudBackups(){
 function restoreCloudBackup(docId){
   db.collection('backups').doc(docId).get().then(function(doc){
     if(!doc.exists){toast('백업을 찾을 수 없습니다');return}
-    var parsed=JSON.parse(doc.data().data);
-    if(!parsed.clients){toast('올바르지 않은 백업');return}
+    // 자동백업은 대부분 압축본(dataZ)으로 저장됨 → 예전 코드는 data만 읽어서 복원이 항상 실패했음
+    var parsed=_parseRemote(doc.data());
+    if(!parsed){toast('올바르지 않은 백업');return}
     var msg='☁️ 클라우드 백업 복원\n\n';
     msg+='백업 시점: '+(doc.data().createdAt?doc.data().createdAt.toDate().toLocaleString('ko-KR'):'알 수 없음')+'\n';
     msg+='업체수: '+(parsed.clients?parsed.clients.length:0)+'건\n';
@@ -6864,6 +7235,7 @@ function restoreCloudBackup(docId){
     if(!data.activityLog)data.activityLog=[];
     if(!data.consultations)data.consultations=[];
     if(!data.emailRoles)data.emailRoles={};
+    _forceReplaceNext=true;// 복원은 병합이 아니라 전체 교체
     saveData();refreshAll();
     var el=document.getElementById('cloudBackupModal');if(el)el.remove();
     toast('✅ 클라우드 백업에서 복원 완료! 업체 '+data.clients.length+'건');
@@ -7414,41 +7786,13 @@ function confirmExtraBulkMatch(){
     data.bonusData.redItems.push({staff:staff,type:r.type,client:client,amount:r.amount,month:r.month,paid:'N',date:now});
     cnt++;
   });
-  // localStorage 즉시 저장
-  _lastLocalSave=Date.now();
-  data._localTimestamp=_lastLocalSave;
-  localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
-  // Firestore 저장 (완료 확인)
+  // 저장: 병합 저장 사용 (다른 사용자 변경 보존)
+  saveData();
   closeExtraBulkMatchModal();
   renderInvoice();renderExtraInvoices();renderBu2Fee();
   var sec=document.getElementById('invSecExtra');
   if(sec&&sec.style.display==='none')toggleInvSection('invSecExtra');
-  toast('추가발행 '+cnt+'건 등록 중... 클라우드 저장 대기');
-  if(auth.currentUser&&_firestoreLoaded){
-    _suppressRemote=true;
-    var rawJson=JSON.stringify(data);
-    var compressed=_compressData(data);
-    var useCompressed=compressed&&compressed.length<rawJson.length;
-    var payload={
-      updatedAt:firebase.firestore.FieldValue.serverTimestamp(),
-      updatedBy:auth.currentUser?auth.currentUser.email:'',
-      localTimestamp:_lastLocalSave,
-      sessionId:_sessionId,
-      compressed:useCompressed
-    };
-    if(useCompressed){payload.dataZ=compressed;}else{payload.data=rawJson;}
-    db.collection('shared').doc('main').set(payload).then(function(){
-      setTimeout(function(){_suppressRemote=false},2000);
-      toast('✅ 추가발행 '+cnt+'건 일괄등록 + 클라우드 저장 완료');
-    }).catch(function(e){
-      console.error('Firestore bulk save error:',e);
-      _suppressRemote=false;
-      toast('⚠️ '+cnt+'건 등록됨 (로컬 저장 완료). 클라우드 저장 실패 — 새로고침 하지 마세요! 재시도 중...','error');
-      _saveToFirestore(0);
-    });
-  }else{
-    toast('추가발행 '+cnt+'건 일괄등록 완료 (로컬 저장)');
-  }
+  toast('✅ 추가발행 '+cnt+'건 일괄등록 완료');
 }
 
 function onEiTypeChange(){
@@ -10565,6 +10909,7 @@ function applyRoleUI(){
   var editable=canEdit();
   var els=document.querySelectorAll('[data-role="edit"]');
   for(var i=0;i<els.length;i++){els[i].style.display=editable?'':'none'}
+  var _bdb=document.getElementById('bulkDeleteBtn');if(_bdb)_bdb.style.display=isAdmin()?'':'none';
   var viewLabel=document.getElementById('viewOnlyBanner');
   if(!editable){
     if(!viewLabel){var b=document.createElement('div');b.id='viewOnlyBanner';b.style.cssText='background:#fefcbf;color:#744210;text-align:center;padding:6px;font-size:12px;font-weight:600;border-bottom:1px solid #f6e05e';b.textContent='🔒 조회 전용 모드 — 등록/수정 권한이 없습니다';document.body.insertBefore(b,document.body.firstChild)}
@@ -10576,7 +10921,7 @@ function refreshAll(){
   setTimeout(function(){renderVatList();renderExemptList();renderCorpList();renderIncomeList();renderSincereList()},50);
   setTimeout(function(){renderClosingList();renderDismissed();renderInvoice()},100);
   setTimeout(function(){renderBu2Fee();renderManagers();renderPerformance();renderMgrPerf();renderBonus()},150);
-  setTimeout(function(){renderAdminLog();renderAllowedEmails();renderPendingApprovals();renderTabOrderUI()},200);
+  setTimeout(function(){renderAdminLog();renderAllowedEmails();renderPendingApprovals();renderTabOrderUI();renderTrash()},200);
   setTimeout(function(){renderOnboarding();renderConsultList();renderConsultStats();renderCalendar();applyRoleUI()},250);
   setTimeout(function(){renderAccounting()},300);
   setTimeout(function(){renderMarketing()},350);
