@@ -95,7 +95,7 @@ const showLogin=(msg)=>{$('#view').innerHTML=`<div class="card" style="display:f
  <label for="bn"><b>사업자등록번호 뒤 5자리</b></label><input id="bn" class="in code" inputmode="numeric" maxlength="5" autocomplete="off" placeholder="●●●●●">
  ${msg?`<div class="msg bad">${esc(msg)}</div>`:''}<button class="btn p" id="go">확인</button></div>`;
  const go=async()=>{const v=$('#bn').value.replace(/\D/g,'');if(v.length!=5)return showLogin('숫자 5자리를 넣어 주세요');$('#go').disabled=true;
-  try{const id=await hex(T+':'+v),d=await ST.get(id);if(!d)return showLogin('번호가 맞지 않거나 링크가 바뀌었어요. 담당자에게 문의해 주세요.');DOC=id;D=d;try{localStorage.setItem('sub_'+T,id)}catch(e){};ST.set(DOC,{seenAt:Date.now()}).catch(()=>{});render()}
+  try{let id=await hex(T+':'+v),d=await ST.get(id);if(d&&d.alias){id=d.alias;d=await ST.get(id)}if(!d)return showLogin('번호가 맞지 않거나 링크가 바뀌었어요. 담당자에게 문의해 주세요.');DOC=id;D=d;try{localStorage.setItem('sub_'+T,id)}catch(e){};ST.set(DOC,{seenAt:Date.now()}).catch(()=>{});render()}
   catch(e){showLogin('연결이 원활하지 않아요. 잠시 후 다시 해 주세요.')}};
  $('#go').onclick=go;$('#bn').onkeydown=e=>{if(e.key=='Enter')go()};$('#bn').focus()};
 
@@ -105,11 +105,11 @@ const answered=()=>D.items.filter(i=>(D.answers||{})[i.k]&&D.answers[i.k].st).le
 const editable=()=>today()<=D.docDue||!D.doneAt;
 const render=()=>{const A=D.answers||{},n=D.items.length,d=answered(),pct=n?Math.round(d/n*100):0;
  $('#view').innerHTML=`<div class="card" style="display:flex;flex-direction:column;gap:10px"><div class="sub">${esc(D.seasonName)} · 담당 ${esc(D.manager||'')}</div><h1>${esc(D.name)}</h1>
-  ${D.period?`<div class="period"><span class="sub">제출할 자료 기간</span><br><b>${esc(D.period)}</b></div>`:''}
+  ${D.group?`<div class="period"><span class="sub">업체 ${D.group.length}곳 자료를 한 번에 받아요 · 업체별 자료 기간</span>${D.group.map(g=>`<br><b>${esc(g.name)}</b> <span class="sub">${esc(g.period||'')}</span>`).join('')}</div>`:D.period?`<div class="period"><span class="sub">제출할 자료 기간</span><br><b>${esc(D.period)}</b></div>`:''}
   <div class="row" style="justify-content:space-between"><b>남은 항목 ${n-d}개</b><span class="sub">${kd(D.docDue)}까지</span></div><div class="bar" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><i style="width:${pct}%"></i></div>
   <div class="sub">항목마다 <b>올리기</b> 또는 <b>해당 없음</b>을 눌러 주세요. 모두 답하면 '제출 완료'를 누를 수 있어요.</div>
   ${D.doneAt?`<div class="msg ok">제출 완료했어요 (${new Date(D.doneAt).toLocaleDateString('ko-KR')}). ${kd(D.docDue)}까지는 고칠 수 있어요.</div>`:''}</div>
- ${D.items.map(it=>{const a=A[it.k]||{},st=a.st,o=open[it.k]||'';
+ ${(D.group?D.group.map(g=>({g,its:D.items.filter(i=>i.cid==g.cid)})):[{g:null,its:D.items}]).map(({g,its})=>`${g?`<div class="period" style="margin-top:6px"><span class="sub">여기부터 이 업체 자료예요</span><br><b>${esc(g.name)}</b> <span class="sub">${esc(g.period||'')}</span></div>`:''}${its.map(it=>{const a=A[it.k]||{},st=a.st,o=open[it.k]||'',per=g?g.period:D.period;
   return `<div class="card item ${st?'done':''}" id="it_${esc(it.k)}"><div class="row" style="justify-content:space-between;align-items:flex-start"><h2 style="flex:1">${esc(it.l)}</h2>${st=='up'?'<span class="chip y">올렸어요</span>':st=='no'?'<span class="chip n">해당 없음</span>':st=='q'?'<span class="chip e">담당자 확인 중</span>':st=='given'?'<span class="chip y">이미 전달함</span>':st=='amt'?'<span class="chip y">금액 입력함</span>':''}</div>
   ${custWhy(it.why)?`<div class="sub">요청한 이유: ${esc(custWhy(it.why))}</div>`:''}${it.acc=='xls'?'<div class="sub">엑셀(xlsx · xls · csv) 파일로 올려 주세요</div>':''}
   ${it.tip?`<div class="tip">${esc(it.tip)}</div>`:''}
@@ -118,10 +118,10 @@ const render=()=>{const A=D.answers||{},n=D.items.length,d=answered(),pct=n?Math
   ${a.amt!=null?`<div class="sub">넣은 금액: <b style="color:var(--ink)">${Number(a.amt).toLocaleString('ko-KR')}원</b></div>`:''}
   ${a.memo?`<div class="sub">남긴 메모: ${esc(a.memo)}</div>`:''}
   ${editable()?`<div class="row">${it.opt=='amt'?`<button class="btn ${a.amt!=null?'on':''}" data-amt="${esc(it.k)}">금액 넣기</button>`:''}<label class="btn ${st=='up'?'on':''}" style="display:inline-flex;align-items:center">올리기<input type="file" multiple data-up="${esc(it.k)}" class="hide" ${it.acc=='xls'?'accept=".xls,.xlsx,.csv"':it.acc=='img'?'accept="image/*"':''}></label>${it.opt=='given'?`<button class="btn ${st=='given'?'on':''}" data-given="${esc(it.k)}">이미 전달했어요</button>`:''}<button class="btn ${st=='no'?'on':''}" data-no="${esc(it.k)}">해당 없음</button><button class="btn ${st=='q'?'on':''}" data-q="${esc(it.k)}">잘 모르겠어요</button></div>`:''}
-  ${o=='amt'?`<div class="ask"><label for="am_${esc(it.k)}"><b>${D.period?esc(D.period)+' ':''}현금매출 합계 (원)</b></label><input class="in" id="am_${esc(it.k)}" inputmode="numeric" autocomplete="off" placeholder="예: 1,500,000" value="${a.amt!=null?Number(a.amt).toLocaleString('ko-KR'):''}"><button class="btn p" data-amts="${esc(it.k)}">저장</button></div>`:''}
+  ${o=='amt'?`<div class="ask"><label for="am_${esc(it.k)}"><b>${per?esc(per)+' ':''}${g?esc(g.name)+' ':''}현금매출 합계 (원)</b></label><input class="in" id="am_${esc(it.k)}" inputmode="numeric" autocomplete="off" placeholder="예: 1,500,000" value="${a.amt!=null?Number(a.amt).toLocaleString('ko-KR'):''}"><button class="btn p" data-amts="${esc(it.k)}">저장</button></div>`:''}
   ${o=='ask'?`<div class="ask"><b>${esc(it.ask)}</b><div class="row"><button class="btn" data-ans="${esc(it.k)}" data-v="네, 없어요">네, 없어요</button><button class="btn p" data-ans="${esc(it.k)}" data-v="up">있어요, 올릴게요</button></div></div>`:''}
   ${o=='q'?`<div class="ask"><b>어떤 점이 헷갈리세요? 담당자가 확인해서 연락드려요.</b><textarea class="in" rows="2" id="qm_${esc(it.k)}">${esc(a.memo||'')}</textarea><button class="btn p" data-qs="${esc(it.k)}">담당자에게 보내기</button></div>`:''}
-  <div class="msg hide" id="m_${esc(it.k)}"></div></div>`}).join('')}
+  <div class="msg hide" id="m_${esc(it.k)}"></div></div>`}).join('')}`).join('')}
  <div class="card"><button class="btn p" id="done" style="width:100%" ${d<n||!editable()?'disabled':''}>${D.doneAt?'다시 제출 완료':'제출 완료'}</button>${d<n?`<div class="sub" style="margin-top:8px;text-align:center">아직 ${n-d}개 항목에 답하지 않았어요</div>`:''}</div>
  <div class="card"><h2>종이 자료가 많으면</h2><div class="sub" style="margin-top:6px;white-space:pre-wrap">${D.parcel?esc(D.parcel):'간이영수증처럼 양이 많으면 담당자에게 택배로 보내셔도 돼요. 주소는 담당자에게 문의해 주세요.'}</div></div>`};
 

@@ -32,7 +32,8 @@ function doPost(e) {
     const bytes = Utilities.base64Decode(p.data || '');
     if (!bytes.length) return out({ ok: false, err: '빈 파일이에요' });
     if (bytes.length > MAX_BYTES) return out({ ok: false, err: '25MB가 넘어요' });
-    const folder = folderPath([safe(str(f.name)) + ' (' + safe(str(f.cid)) + ')', safe(str(f.seasonName)), safe(str(it.l))]);
+    // 묶음 링크(같은 대표의 여러 업체)는 항목마다 업체(cid·cn)가 붙어 있어 업체별 폴더에 나눠 저장
+    const folder = folderPath([safe(str(it.cn) || str(f.name)) + ' (' + safe(str(it.cid) || str(f.cid)) + ')', safe(str(f.seasonName)), safe(str(it.l))]);
     const stamp = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyyMMdd_HHmmss');
     const file = folder.createFile(Utilities.newBlob(bytes, p.mime || 'application/octet-stream', stamp + '_' + safe(p.name)));
     return out({ ok: true, id: file.getId(), name: file.getName() });
