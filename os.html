@@ -198,7 +198,7 @@ const API=(()=>{
   L.cards=L.cards||{'1-1':{grp:'1군 (도소매·농업·부동산매매 등)',book:'간편장부',staff:0,channels:['스마트스토어','쿠팡'],h1:62000000,h2:71000000,startYear:2022,startRate:100,cardFrom:'2026-05',vehicles:'모닝 경차',tedge:'미가입'},'1-2':{staff:3,channels:['오픈마켓','자사몰·PG'],empYear:2025,empN:4,vehicles:'스타리아 9인승이상\n그랜저 승용',loan:'있음',stock:'있음'},'1-3':{grp:'2군 (제조·음식·숙박·건설 등)',staff:2,h1:58000000,h2:55000000,startYear:2021,startRate:50,vehicles:''},'1-6':{grp:'3군 (서비스·임대·전문직 등)',book:'복식부기',prevRev:540000000,staff:1,startYear:2023,startRate:100,channels:['오프라인 카드매출']},'2-7':{channels:['해외플랫폼','수출'],staff:0,vehicles:''}};
   const save=()=>{try{localStorage.setItem(K,JSON.stringify(L))}catch(e){}};
   const names=['하늘상점','바다물산','숲속카페','달빛스튜디오','꽃길플라워','새벽베이커리','별빛글로벌','구름트레이드','해솔마켓','미래상사','초록농장','다온리빙','한빛면세학원','소나무약국'];
-  const CL=names.map((n,i)=>({id:(i<6||i>11?'1-':'2-')+(i+1),name:'(가상) '+n,bizNo:(101+i)+'-**-*'+String(i+1).padStart(4,'0'),type:i<6||i>11?'1부':'2부',entityType:['개인','법인','간이','개인','개인','성실개인','개인','법인','개인','법인','개인','개인','개인','개인'][i],taxType:i>=12?'면세신고대상':'부가세신고대상',status:i==11?'해임':'활성',manager:['담당자A','담당자B','담당자A','담당자C','','담당자A','담당자B','담당자A','담당자C','담당자A','담당자B','담당자A','담당자C','담당자A'][i],ownerName:'(가상) 대표'+(i+1),fee:[150000,250000,90000,100000,100000,150000,50000,200000,100000,150000,50000,100000,120000,100000][i]}));
+  const CL=names.map((n,i)=>({id:(i<6||i>11?'1-':'2-')+(i+1),name:'(가상) '+n,bizNo:(101+i)+'-**-*'+String(i+1).padStart(4,'0'),type:i<6||i>11?'1부':'2부',entityType:['개인','법인','간이','개인','개인','성실개인','개인','법인','개인','법인','개인','개인','개인','개인'][i],taxType:i>=12?'면세신고대상':'부가세신고대상',status:i==11?'해임':'활성',manager:['담당자A','담당자B','담당자A','담당자C','','담당자A','담당자B','담당자A','담당자C','담당자A','담당자B','담당자A','담당자C','담당자A'][i],ownerName:'(가상) 대표'+(i+1),bizRegDate:['2022-03-02','2026-03-10','2021-06-01','2024-01-15','2025-08-20','2019-04-01','2026-08-05','2023-05-02','2024-11-11','2026-01-20','2020-02-03','2022-07-07','2018-09-09','2017-05-05'][i],fee:[150000,250000,90000,100000,100000,150000,50000,200000,100000,150000,50000,100000,120000,100000][i]}));
   return{
    start(onUser){setTimeout(()=>onUser({uid:'demo',email:'demo@example.com',name:'담당자A',admin:true}),0)},
    watchClients(cb){cb(CL)},watchRows(cb){cb(L.rows)},watchCfg(cb){cb(L.cfg)},watchMemos(cb){cb(L.memos)},watchAudit(cb){cb(L.audit)},
@@ -434,12 +434,12 @@ const cardGap=c=>{const k=cardOf(c.id),from=ym(k.cardFrom),open=ym(c.bizRegDate)
 
 // 자료요청 항목 (w = 넣는 조건)
 const REQ={
- vat:[['vat_card','홈택스에 등록 안 된 사업용 카드 사용내역','all','xls'],['vat_paper','종이 세금계산서 · 계산서','all','any'],['vat_cash','현금매출 내역 (현금영수증 안 한 것)','all','any'],
-  ['vat_open','오픈마켓 정산(매출) 엑셀','ch:오픈마켓|스마트스토어|쿠팡','xls'],['vat_pg','자사몰 · PG 매출 엑셀','ch:자사몰·PG','xls'],['vat_global','해외 플랫폼 정산서 · 입금증(페이오니아 등)','ch:해외플랫폼','any'],
-  ['vat_export','수출신고필증 · 외화입금증명서','ch:수출','any'],['vat_buy','구매대행 사이트별 부가세 자료','ch:구매대행','xls'],['vat_app','구글 · 애플 정산서','ch:앱(구글·애플)','any'],
+ vat:[['vat_card','홈택스에 등록 안 된 사업용 카드 사용내역','indiv','xls'],['vat_pcard','개인으로 사용한 법인카드 사용내역','corp1','xls'],['vat_paper','종이 세금계산서 · 계산서','all','any'],['vat_cash','현금매출 내역 (현금영수증 안 한 것)','all','any'],
+  ['vat_open','국내 플랫폼(오픈마켓) 정산 · 매출 엑셀','ch:오픈마켓|스마트스토어|쿠팡','xls'],['vat_pg','자사몰 · PG 매출 엑셀','ch:자사몰·PG','xls'],['vat_global','해외 플랫폼 매출 정산서','ch:해외플랫폼','any'],
+  ['vat_export','수출신고필증 · 소포수령증','ch:수출','any'],['vat_fx','외화입금증명서 · 페이오니아 입금증','ch:수출|해외플랫폼','any'],['vat_buy','구매대행 사이트별 부가세 자료','ch:구매대행','xls'],['vat_app','구글 · 애플 정산서','ch:앱(구글·애플)','any'],
   ['vat_yt','유튜브(애드센스) · 광고 수익 정산서','ch:유튜브·광고수익','any'],['vat_rent','월별 임대현황 · 바뀐 임대차계약서','ch:임대','any'],
-  ['vat_meal','직원 식대 영수증','staff','any'],['vat_car','차량 주유 · 수리 영수증','vehicle','any'],['vat_gap','카드 조회가 비는 기간의 사용내역','gap','xls']],
- corp:[['c_bank','법인 통장 거래내역 (모든 계좌)','all','xls'],['c_card','법인카드 사용내역','all','xls'],['c_loan','대출 잔액 · 이자 납입 증명서','loan','any'],['c_stock','기말 재고 현황','stock','xls'],
+  ['vat_meal','직원 식대 영수증','staff','any'],['vat_gap','카드 조회가 비는 기간의 사용내역','gap','xls']],
+ corp:[['c_bank','법인 통장 거래내역 (모든 계좌)','all','xls'],['c_card','법인카드 사용내역','all','xls'],['c_pcard','개인으로 사용한 법인카드 사용내역','corp1','xls'],['c_loan','대출 잔액 · 이자 납입 증명서','loan','any'],['c_stock','기말 재고 현황','stock','xls'],
   ['c_asset','고정자산 취득 · 처분 서류 (차량 · 비품 등)','all','any'],['c_car','차량 운행일지 · 보험 · 리스 계약서','vehicle','any'],['c_rent','사무실 임대차계약서 (새 계약 · 변경분)','rent','any'],
   ['c_ins','보험료 납입 증명','all','any'],['c_pension','퇴직연금 납입 내역','staff','any'],['c_ar','매출채권 · 미수금 잔액','all','xls'],['c_ap','매입채무 · 미지급금 잔액','all','xls'],
   ['c_loanto','가지급금 · 가수금 내역','all','any'],['c_share','주주 변동 내역 (양도 · 증자)','all','any'],['c_grant','정부지원금 · 보조금 내역','all','any'],['c_lab','연구소 · 전담부서 인정서','all','any'],
@@ -449,8 +449,34 @@ const REQ={
   ['i_stock','기말 재고 현황','stock','xls'],['i_asset','고정자산 취득 서류','all','any'],['i_rent','임대차계약서 (새 계약 · 변경분)','rent','any'],['i_4ins','대표자 4대보험 납부내역','all','any'],
   ['i_yellow','노란우산공제 납입 증명','all','any'],['i_pen','연금저축 · IRP 납입 증명','all','any'],['i_don','기부금 영수증','all','any'],['i_other','다른 소득 자료 (근로 · 이자 · 배당 · 연금)','all','any'],
   ['i_family','부양가족 변동 (결혼 · 출생 등)','all','any'],['i_wed','경조사비 증빙 (청첩장 · 부고장)','all','img'],['i_grant','정부지원금 수령 내역','all','any'],['i_sal','직원 급여 · 퇴직금 자료','staff','any'],['i_etc','기타 특이사항','all','any']]};
+// 항목별 고객 안내 (tip = 설명, links = 깃북 버튼 [{t,u}] · Firestore는 배열 안 배열을 못 저장해서 객체로, opt = given(이미 전달함) / amt(금액 입력))
+const GB='https://taxexpert-gn.gitbook.io/taxexpertgn/';
+const PCARD_TIP='법인을 세운 첫해에는 법인카드가 나오기 전이거나 홈택스에 등록되기 전이라, 대표님 개인카드로 법인 비용(설립 비용 · 사무실 집기 · 임차료 · 비품 등)을 결제한 경우가 많아요. 이 내역을 받아야 법인 비용으로 넣고 부가세 매입세액도 공제받을 수 있어요. 개인 생활비는 빼고 법인 일로 쓴 것만 표시해서 엑셀 파일로 올려 주세요.';
+const CARD_XLS={t:'카드 엑셀내역 다운로드 방법',u:GB+'how-to/undefined-1/downloadexcel'};
+const REQ_INFO={
+ vat_card:{links:[CARD_XLS]},
+ vat_pcard:{tip:PCARD_TIP,links:[CARD_XLS]},c_pcard:{tip:PCARD_TIP,links:[CARD_XLS]},
+ vat_paper:{tip:'종이로 받거나 발행한 세금계산서 · 계산서가 있으면 사진을 올려 주세요. 담당자에게 이미 주셨다면 \'이미 전달했어요\'를 눌러 주세요.',opt:'given'},
+ vat_cash:{tip:'현금영수증을 발행하지 않은 현금매출이 있으면 합계 금액을 넣어 주세요. 장부나 메모가 있으면 함께 올려 주셔도 돼요.',opt:'amt'},
+ vat_open:{links:[{t:'국내 플랫폼 매출 어디서 조회하나요?',u:GB+'undefined-7/howtoseeopen2'},{t:'플랫폼별 매출 조회 방법',u:GB+'undefined-7/undefined-5'}]},
+ vat_pg:{links:[{t:'자사몰 · PG 매출 어디서 조회하나요?',u:GB+'undefined-7/pg'}]},
+ vat_global:{links:[{t:'해외 플랫폼 매출 어디서 조회하나요?',u:GB+'undefined-7/howtoseeopen1'}]},
+ vat_fx:{tip:'외화로 받은 돈의 입금 증빙이에요. 은행 외화입금증명서와 페이오니아 입금증을 여기에 함께 올려 주세요.',links:[{t:'외화입금증명서 발급 방법',u:GB+'undefined-7/undefined-4'},{t:'페이오니아 입금증 발급 방법',u:GB+'undefined-7/undefined-5/payoneer'}]},
+ vat_app:{links:[{t:'앱스토어 매출 조회 방법',u:GB+'undefined-7/appstore'}]},
+ vat_buy:{links:[{t:'구매대행 자료 전달 방법',u:GB+'undefined-7/undefined'}]}};
+const itemOut=i=>{const o={k:i.k,l:i.l,why:i.why,acc:i.acc,ask:i.ask};if(i.tip)o.tip=i.tip;if(i.links)o.links=i.links;if(i.opt)o.opt=i.opt;return o};
+// 제출할 자료 기간: 부가세는 신고리스트의 '신고기간'을 그대로 쓰고, 비어 있으면 과세유형 · 개업일로 기본값
+const dOf=s=>{const m=String(s||'').match(/(\d{4})\D?(\d{1,2})\D?(\d{1,2})/);return m?m[1]+'-'+m[2].padStart(2,'0')+'-'+m[3].padStart(2,'0'):''};
+const kdate=s=>{const [y,m,d]=s.split('-').map(Number);return `${y}년 ${m}월 ${d}일`};
+const periodOf=(s,c)=>{const y=parseInt(s.k)||num((S.cfg.rules||{}).year)||2026;
+ if(s.tax=='vat'){const p=String(rowOf(c.id).period||'').trim();if(p)return {t:/\d{4}/.test(p)?p:`${y}년 ${p}`,src:'신고리스트'}}
+ let a=s.tax=='vat'&&c.entityType!='간이'?`${y}-07-01`:`${y}-01-01`;const b=`${y}-12-31`,o=dOf(c.bizRegDate);if(o&&o>a&&o<=b)a=o;
+ return {t:kdate(a)+' ~ '+kdate(b).replace(/^\d+년 /,''),src:'기본값 (신고리스트 신고기간이 비어 있어요)'}};
 const condOk=(w,c,k)=>{ // [넣음?, 고른 이유]
  if(w=='all')return [true,'모든 업체 공통 항목'];
+ if(w=='indiv')return isCorp(c)?[false,'법인카드는 홈택스에 자동으로 모여서 받을 필요 없어요']:[true,'개인사업자 공통 항목'];
+ if(w=='corp1'){if(!isCorp(c))return [false,'법인만 해당'];const y=num((S.cfg.rules||{}).year)||2026,o=dOf(c.bizRegDate);
+  return !o?[false,'개업일 정보가 없어요 · 설립 첫해면 넣어 주세요']:o.slice(0,4)==String(y)?[true,`${y}년에 세운 법인 (설립 첫해)`]:[false,'설립 첫해가 아니에요']}
  if(w.startsWith('ch:')){const ch=k.channels;if(!ch||!ch.length)return [true,'매출 채널 정보가 없어 일단 넣었어요'];const hit=w.slice(3).split('|').filter(x=>ch.includes(x));return hit.length?[true,'매출 채널에 '+hit.join('·')]:[false,'매출 채널에 없어요']}
  if(w=='staff'){const s=nv(k.staff);return s==null?[true,'직원 수 정보가 없어 일단 넣었어요']:s>0?[true,`직원 ${s}명`]:[false,'직원이 없어요']}
  if(w=='vehicle'){const v=vehOf(k);return v.length?[true,'등록 차량 '+v.length+'대']:k.vehicles===''?[false,'등록 차량이 없어요']:[true,'차량 정보가 없어 일단 넣었어요']}
@@ -462,7 +488,7 @@ const reqId=(s,c)=>s.k+'__'+c.id;
 const reqItems=(s,c)=>{const k=cardOf(c.id),cus=S.reqs[reqId(s,c)]||{},drop=cus.drop||{},list=[],off=[];
  for(const [key,l,w,acc] of REQ[s.tax]){let [ok,why]=condOk(w,c,k);if(drop[key]){ok=false;why='담당자가 뺌: '+drop[key]}else if(cus.force&&cus.force[key]){ok=true;why='담당자가 넣음: '+cus.force[key]}
   const ask=key=='vat_car'||key=='c_car'||key=='i_car'?(vehOf(k).length?`이어받기 카드에는 차량 ${vehOf(k).length}대가 있어요. 처분하셨나요? (처분했다면 매각 계약서가 필요해요)`:''):key.endsWith('loan')&&k.loan=='있음'?'작년엔 사업용 대출이 있었어요. 다 갚으셨나요?':key.endsWith('meal')&&nv(k.staff)>0?`직원이 ${k.staff}명 있어요. 직원 식대가 정말 없었나요?`:'';
-  (ok?list:off).push({k:key,l,why,acc,ask})}
+  (ok?list:off).push(Object.assign({k:key,l,why,acc,ask},REQ_INFO[key]||{}))}
  (cus.add||[]).forEach(a=>list.push({k:a.k,l:a.l,why:'담당자가 넣음: '+(a.why||''),acc:'any',ask:''}));
  return {list,off}};
 const portalOf=(s,c)=>{const r=S.reqs[reqId(s,c)];return r&&r.doc?S.portal[r.doc]:null};
@@ -488,11 +514,13 @@ V.req=()=>{const s=SEASONS[S.rs];let T=seasonTargets(s);if(S.mine&&S.me.name)T=T
   return `<tr><td><a href="#" data-rq="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td>${esc(c.manager||'—')}</td><td>${esc(c.entityType)}</td><td class="r">${p?p.n:it}</td><td>${p?bar(p.pct)+(p.done?' <span class="chip y">제출 완료</span>':''):'<span class="sub">—</span>'}</td><td>${p&&(p.q||p.no)?`<span class="chip e">${p.q?'모르겠어요 '+p.q:''}${p.q&&p.no?' · ':''}${p.no?'없음 충돌 '+p.no:''}</span>`:''}</td><td>${p?'<span class="chip y">보냄</span>':'<span class="chip n">안 만듦</span>'}</td><td><button class="btn" data-rq="${esc(c.id)}">항목 · 링크</button></td></tr>`}).join('')||'<tr><td colspan="8" class="sub">업체가 없어요</td></tr>'}</tbody></table></div></div>`};
 
 const openReq=id=>{const c=cOf(id),s=SEASONS[S.rs];if(!c)return;const {list,off}=reqItems(s,c),r=S.reqs[reqId(s,c)]||{},p=portalOf(s,c),A=(p&&p.answers)||{},ed=canEdit(c);
- const stL={up:['y','올림'],no:['n','해당 없음'],q:['e','잘 모르겠어요']};
- const items=p?p.items:list;
+ const stL={up:['y','올림'],no:['n','해당 없음'],q:['e','잘 모르겠어요'],given:['y','이미 전달함'],amt:['y','금액 입력']};
+ const items=p?p.items:list,per=periodOf(s,c);
  $('#drawer').innerHTML=`<div class="row" style="justify-content:space-between"><h2>${esc(c.name)}</h2><button class="btn" id="dClose">닫기</button></div>
  <div class="sub" style="margin-top:4px">${s.name} · 자료 마감 ${kd(Dt(s.docDue))} · 담당 ${esc(c.manager||'미지정')}</div>
+ <div class="sub" style="margin-top:4px">제출할 자료 기간: <b style="color:var(--ink)">${esc(per.t)}</b> · ${esc(per.src)}</div>
  <div class="card" style="margin-top:12px"><h2>고객 링크</h2>${p?`<div class="sub" style="margin-top:6px">${p.doneAt?'<span class="chip y">제출 완료</span> ':''}만든 날 ${esc(new Date(p.createdAt).toLocaleDateString('ko-KR'))} · 사업자번호 뒤 5자리로 열려요</div>
+  ${p.period!==per.t?`<div class="sub" style="margin-top:6px;color:var(--warn)">링크의 자료 기간(${esc(p.period||'없음')})이 지금 신고기간과 달라요 → 아래 '항목 변경을 링크에 반영'을 누르세요</div>`:''}
   ${r.token?`<div class="form row" style="margin-top:8px"><input id="lnk" value="${esc(portalUrl(r.token))}" readonly><button class="btn" id="cpLnk">링크 복사</button><button class="btn" id="cpMsg">알림톡 문구 복사</button></div>`:''}
   ${ed?`<div class="row" style="margin-top:8px"><button class="btn" id="syncItems">항목 변경을 링크에 반영</button></div>`:''}`
   :tail5(c).length<5?'<div class="sub" style="margin-top:6px;color:var(--bad)">고객관리에 사업자번호가 없어 링크를 만들 수 없어요 (사업자번호 뒤 5자리로 본인확인해요)</div>'
@@ -501,6 +529,7 @@ const openReq=id=>{const c=cOf(id),s=SEASONS[S.rs];if(!c)return;const {list,off}
   return `<li style="flex-direction:column;align-items:stretch;gap:4px"><div class="row" style="justify-content:space-between"><b>${esc(i.l)}</b>${sl?`<span class="chip ${sl[0]}">${sl[1]}</span>`:p?'<span class="chip n">미응답</span>':''}</div><span class="sub">고른 이유: ${esc(i.why)}</span>
   ${a.st=='no'&&i.ask?`<span class="chip e" style="align-self:flex-start">없음 충돌 · ${esc(i.ask)}${a.ans?' → 고객: '+esc(a.ans):''}</span>`:''}
   ${(a.files||[]).map(f=>`<a class="sub" target="_blank" rel="noopener" href="${f.id?'https://drive.google.com/file/d/'+encodeURIComponent(f.id)+'/view':'#'}">📎 ${esc(f.n)}</a>${f.w?` <span class="chip e">${esc(f.w)}</span>`:""}`).join('')}
+  ${a.amt!=null?`<span class="sub">고객이 넣은 금액: <b style="color:var(--ink)">${fmt(a.amt)}원</b></span>`:''}
   ${a.memo?`<span class="sub">고객 메모: ${esc(a.memo)}</span>`:''}
   ${ed&&!p?`<button class="btn" style="align-self:flex-start" data-drop="${esc(i.k)}">빼기</button>`:''}</li>`}).join('')}</ul>
   ${ed&&!p?`<div class="form row" style="margin-top:10px"><input id="addL" placeholder="직접 넣을 항목 이름"><input id="addW" placeholder="넣는 이유"><button class="btn" id="addI">항목 넣기</button></div>`:''}</div>
@@ -512,11 +541,11 @@ const openReq=id=>{const c=cOf(id),s=SEASONS[S.rs];if(!c)return;const {list,off}
  $('#drawer').querySelectorAll('[data-force]').forEach(b=>b.onclick=()=>{const why=($('#whyIn')||{}).value?.trim();if(!why){toast('위 칸에 넣는 이유를 먼저 적어 주세요');$('#whyIn')?.focus();return}const f=Object.assign({},r.force,{[b.dataset.force]:why});const d=Object.assign({},r.drop);delete d[b.dataset.force];S.reqs[rid]=Object.assign({},r,{drop:d,force:f});API.saveReq(rid,{drop:d,force:f}).then(re)});
  $('#addI')&&($('#addI').onclick=()=>{const l=$('#addL').value.trim(),w=$('#addW').value.trim();if(!l||!w)return toast('항목 이름과 이유를 넣어 주세요');const add=[...(r.add||[]),{k:'x_'+Date.now().toString(36),l,why:w}];S.reqs[rid]=Object.assign({},r,{add});API.saveReq(rid,{add}).then(re)});
  $('#mkLnk')&&($('#mkLnk').onclick=async()=>{const t=newToken(),doc=await hex(t+':'+tail5(c));
-  const pdoc={cid:c.id,name:c.name,season:s.k,seasonName:s.name,tax:s.tax,docDue:s.docDue,items:list.map(i=>({k:i.k,l:i.l,why:i.why,acc:i.acc,ask:i.ask})),answers:{},createdAt:Date.now(),by:S.me.name||S.me.email,uploadUrl:S.cfg.uploadUrl||'',parcel:S.cfg.parcel||'',manager:c.manager||''};
+  const pdoc={cid:c.id,name:c.name,season:s.k,seasonName:s.name,tax:s.tax,docDue:s.docDue,period:per.t,items:list.map(itemOut),answers:{},createdAt:Date.now(),by:S.me.name||S.me.email,uploadUrl:S.cfg.uploadUrl||'',parcel:S.cfg.parcel||'',manager:c.manager||''};
   try{await API.setPortal(doc,pdoc);S.portal[doc]=pdoc;await API.saveReq(rid,{doc,token:t,createdAt:Date.now()});S.reqs[rid]=Object.assign({},r,{doc,token:t});toast('링크를 만들었어요');re()}catch(e){toast('링크를 만들지 못했어요 · '+(e.code||e.message))}});
- $('#syncItems')&&($('#syncItems').onclick=()=>{const items=list.map(i=>({k:i.k,l:i.l,why:i.why,acc:i.acc,ask:i.ask}));API.updPortal(r.doc,{items}).then(()=>{if(DEMO)S.portal[r.doc].items=items;toast('항목을 링크에 반영했어요');re()}).catch(e=>toast('반영하지 못했어요 · '+(e.code||e.message)))});
+ $('#syncItems')&&($('#syncItems').onclick=()=>{const items=list.map(itemOut);API.updPortal(r.doc,{items,period:per.t}).then(()=>{if(DEMO)Object.assign(S.portal[r.doc],{items,period:per.t});toast('항목 · 자료 기간을 링크에 반영했어요');re()}).catch(e=>toast('반영하지 못했어요 · '+(e.code||e.message)))});
  $('#cpLnk')&&($('#cpLnk').onclick=()=>navigator.clipboard.writeText($('#lnk').value).then(()=>toast('링크를 복사했어요')));
- $('#cpMsg')&&($('#cpMsg').onclick=()=>navigator.clipboard.writeText(`[세무법인 엑스퍼트 강남지점 · 담당 ${c.manager||''}]\n${c.name} 대표님, ${s.name} 신고 자료를 받고 있어요.\n${kd(Dt(s.docDue))}까지 아래 링크에서 항목마다 [올리기] 또는 [해당 없음]을 눌러 주세요.\n처음 한 번만 사업자등록번호 뒤 5자리를 넣으면 돼요.\n▶ ${$('#lnk').value}\n\n이번부터 압축파일·카톡 대신 이 링크로 받아요. 휴대폰으로 사진을 바로 찍어 올려도 돼요.`).then(()=>toast('알림톡 문구를 복사했어요')))};
+ $('#cpMsg')&&($('#cpMsg').onclick=()=>navigator.clipboard.writeText(`[세무법인 엑스퍼트 강남지점 · 담당 ${c.manager||''}]\n${c.name} 대표님, ${s.name} 신고 자료를 받고 있어요.\n제출할 자료 기간: ${per.t}\n${kd(Dt(s.docDue))}까지 아래 링크에서 항목마다 [올리기] 또는 [해당 없음]을 눌러 주세요.\n처음 한 번만 사업자등록번호 뒤 5자리를 넣으면 돼요.\n▶ ${$('#lnk').value}\n\n이번부터 압축파일·카톡 대신 이 링크로 받아요. 휴대폰으로 사진을 바로 찍어 올려도 돼요.`).then(()=>toast('알림톡 문구를 복사했어요')))};
 
 // 내년도 판정 · 감면
 V.check=()=>{let T=S.clients.filter(c=>c.status==='활성');if(S.mine&&S.me.name)T=T.filter(c=>c.manager==S.me.name||c.sub==S.me.name);
