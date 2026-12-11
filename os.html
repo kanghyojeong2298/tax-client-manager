@@ -301,7 +301,7 @@ V.vat=()=>{const T=listRows(),R=c=>rowOf(c.id),n=T.length||1;
   if(c.type!=='2부')return `<td colspan="9" class="g sub">${esc(c.type||'1부')} 업체라 2부 수수료가 없어요</td>`;
   const s=sup(r);return `<td>${inp(c,r,'feeType','sel',['',...Object.keys(S.cfg.fee)])}</td><td class="g r">${fmt(feeBase(r))}</td><td>${inp(c,r,'adj','n')}</td><td class="${r.adj!==''&&!r.adjWhy?'chg':''}">${inp(c,r,'adjWhy')}</td><td class="g r">${fmt(s)}</td><td class="g r">${fmt(s/10)}</td><td class="g r">${fmt(s*1.1)}</td><td>${inp(c,r,'recv')}</td><td>${inp(c,r,'rel')}</td>`};
  const head=['NO','담당자','업체명','사업자번호','구분','유형'];
- const body=S.mode=='table'?`<div class="scroll"><table id="grid"><thead><tr>${head.concat(G).map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${T.map((c,i)=>{const r=R(c);return `<tr class="${st(r)>=10?'done':''}"><td class="r">${i+1}</td><td>${esc(c.manager||'—')}</td><td><a href="#" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a></td><td class="g">${esc(c.bizNo)}</td><td class="g">${esc(c.type)}</td><td class="g">${esc(c.entityType)}</td>${cells(c,r)}</tr>`}).join('')||'<tr><td colspan="20" class="sub">업체가 없어요</td></tr>'}</tbody></table></div>`
+ const body=S.mode=='table'?`<div class="scroll"><table id="grid"><thead><tr>${head.concat(G).map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${T.map((c,i)=>{const r=R(c);return `<tr class="${st(r)>=10?'done':''}"><td class="r">${i+1}</td><td>${esc(c.manager||'—')}</td><td><a href="#" data-open="${esc(c.id)}" style="color:inherit"><b>${esc(c.name)}</b></a>${cardOf(c.id).prevNote?` <a href="#" data-open="${esc(c.id)}" class="chip n" style="text-decoration:none" title="${esc((cardOf(c.id).prevSeason||'직전 신고')+'\n'+String(cardOf(c.id).prevNote).slice(0,300))}">직전 메모</a>`:''}</td><td class="g">${esc(c.bizNo)}</td><td class="g">${esc(c.type)}</td><td class="g">${esc(c.entityType)}</td>${cells(c,r)}</tr>`}).join('')||'<tr><td colspan="20" class="sub">업체가 없어요</td></tr>'}</tbody></table></div>`
  :`<div class="cards">${T.map(c=>{const r=R(c);return `<div class="rc"><div class="row" style="justify-content:space-between"><b>${esc(c.name)}</b><span class="chip ${st(r)>=10?'y':st(r)>=7?'':'n'}">${esc(r.stage)}</span></div><div class="sub">${esc(c.manager||'담당자 미지정')} · ${esc(c.type)} · ${esc(c.entityType)}</div><div class="row">진행 ${inp(c,r,'stage','sel',STG)}</div><div class="row">자료 ${inp(c,r,'rec','sel',REC)} 카드 ${inp(c,r,'card','sel',CARD)}</div><button class="btn" data-open="${esc(c.id)}">상세</button></div>`}).join('')}</div>`;
  return `<div class="top"><div><div class="sub">대상 = 고객관리에서 계약 '활성'이고 면세신고대상이 아닌 업체 (자동) · 담당자가 대상 확인 · 회색 열은 고객관리에서 자동</div><h1>${SEASON_NAME} 신고리스트</h1></div><div class="row"><button class="btn" id="csvBtn">CSV 내려받기 (구글시트용)</button></div></div>
  <div class="card"><div class="kpis">${K.map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join('')}</div><div class="sub" style="margin-top:8px">목표(결재완료율): ${S.cfg.targets.map(([d,v])=>d.slice(5).replace('-','/')+' '+v+'%').join(' · ')} · 오늘 목표 ${targetNow()}% · 신고완료 이상이면 줄이 초록색</div></div>
@@ -338,6 +338,7 @@ const openDrawer=id=>{const c=cOf(id);if(!c)return;const r=rowOf(id),M=S.memos.f
  <div class="sub" style="margin-top:4px">${esc(c.bizNo)} · ${esc(c.type)} · ${esc(c.entityType)} · 담당 ${esc(c.manager||'미지정')} · 대표 ${esc(c.ownerName)}</div>
  <div class="card" style="margin-top:12px"><h2>${SEASON_NAME}</h2><div class="sub" style="margin-top:6px">진행 ${esc(r.stage)} · 자료 ${esc(r.rec)}${c.type==='2부'?' · 2부 '+esc(r.feeType||'유형 미정')+' '+fmt(sup(r))+'원':''}</div>
  ${canEdit(c)?`<div class="form row" style="margin-top:10px"><label class="row sub"><input type="checkbox" data-id="${esc(id)}" data-f="excluded" ${r.excluded?'checked':''}> 이번 신고 대상에서 빼기</label><input data-id="${esc(id)}" data-f="exWhy" placeholder="뺀 이유 (필수)" value="${esc(r.exWhy)}"></div>`:''}</div>
+ ${prevHtml(c)}
  ${cardHtml(c)}
  <div class="card" style="margin-top:12px"><h2>메모 타임라인</h2>${canEdit(c)||isAdmin()?`<div class="form" style="display:flex;gap:8px;margin-top:10px"><input id="memoIn" placeholder="날짜별로 남길 메모"><button class="btn p" id="memoAdd">남기기</button></div>`:''}
  <ul class="list" style="margin-top:8px">${M.map(m=>`<li><span>${esc(m.text)}</span><span class="sub">${esc(new Date(m.at).toLocaleDateString('ko-KR'))} · ${esc(m.by)}</span></li>`).join('')||'<li class="sub">메모가 없어요</li>'}</ul></div>
@@ -372,7 +373,7 @@ const SEASONS=[
 const isCorp=c=>/법인/.test(c.entityType||'');
 const seasonTargets=s=>S.clients.filter(c=>c.status==='활성'&&(s.tax=='vat'?c.taxType!=='면세신고대상':s.tax=='corp'?isCorp(c):!isCorp(c)));
 const CHANNELS=['오픈마켓','스마트스토어','쿠팡','자사몰·PG','해외플랫폼','구매대행','수출','임대','앱(구글·애플)','유튜브·광고수익','오프라인 카드매출','현금매출'];
-const GN=['기본 · 과세','공제 설정','매출 · 감면','청구 · 연락'];
+const GN=['기본 · 과세','공제 설정','매출 · 감면','청구 · 연락','직전 신고'];
 const CF=[
  [0,'indCode','업종코드','text'],
  [0,'grp','업종군 (장부 판정용)','sel',['','1군 (도소매·농업·부동산매매 등)','2군 (제조·음식·숙박·건설 등)','3군 (서비스·임대·전문직 등)']],
@@ -396,7 +397,15 @@ const CF=[
  [2,'empN','공제받을 때 상시근로자 수','num'],
  [3,'ctMain','알림톡 대표 연락처','text'],
  [3,'ctWork','알림톡 실무자 연락처','text'],
- [3,'remind','자료 리마인드','sel',['','받음','끔']]];
+ [3,'remind','자료 리마인드','sel',['','받음','끔']],
+ [4,'prevSeason','직전 신고 (예: 26년 1기 확정 부가세)','text'],
+ [4,'prevUrl','플로우 원문 링크','text'],
+ [4,'prevNote','직전 신고 특이사항 (플로우 상담내용)','area']];
+// 직전 신고 특이사항 (플로우 상담내용 댓글을 시트로 모아 '데이터 가져오기'로 넣음)
+const prevHtml=c=>{const k=cardOf(c.id);
+ return `<div class="card" style="margin-top:12px"><div class="row" style="justify-content:space-between"><h2>직전 신고 특이사항</h2>${k.prevSeason?`<span class="chip n">${esc(k.prevSeason)}</span>`:''}</div>
+ ${k.prevNote?`<div style="margin-top:8px;white-space:pre-wrap;font-size:13px;line-height:1.6">${esc(k.prevNote)}</div>`:'<div class="sub" style="margin-top:6px">아직 없어요 · 관리자가 \'데이터 가져오기\'로 넣거나, 이어받기 카드 \'직전 신고\' 탭에 직접 적어요</div>'}
+ ${/^https:\/\/flow\.team\//.test(k.prevUrl||'')?`<a class="btn" style="margin-top:8px;display:inline-block" target="_blank" rel="noopener" href="${esc(k.prevUrl)}">플로우 원문 보기 ↗</a>`:''}</div>`};
 const CARD_IMPORTANT=['book','staff','startYear','startRate','smeRate','empYear'];
 const cardOf=id=>S.cards[id]||{};
 const nv=v=>v===''||v==null?null:num(v);
@@ -519,6 +528,7 @@ const openReq=id=>{const c=cOf(id),s=SEASONS[S.rs];if(!c)return;const {list,off}
  $('#drawer').innerHTML=`<div class="row" style="justify-content:space-between"><h2>${esc(c.name)}</h2><button class="btn" id="dClose">닫기</button></div>
  <div class="sub" style="margin-top:4px">${s.name} · 자료 마감 ${kd(Dt(s.docDue))} · 담당 ${esc(c.manager||'미지정')}</div>
  <div class="sub" style="margin-top:4px">제출할 자료 기간: <b style="color:var(--ink)">${esc(per.t)}</b> · ${esc(per.src)}</div>
+ ${s.tax=='vat'?prevHtml(c):''}
  <div class="card" style="margin-top:12px"><h2>고객 링크</h2>${p?`<div class="sub" style="margin-top:6px">${p.doneAt?'<span class="chip y">제출 완료</span> ':''}만든 날 ${esc(new Date(p.createdAt).toLocaleDateString('ko-KR'))} · 사업자번호 뒤 5자리로 열려요</div>
   ${p.period!==per.t?`<div class="sub" style="margin-top:6px;color:var(--warn)">링크의 자료 기간(${esc(p.period||'없음')})이 지금 신고기간과 달라요 → 아래 '항목 변경을 링크에 반영'을 누르세요</div>`:''}
   ${r.token?`<div class="form row" style="margin-top:8px"><input id="lnk" value="${esc(portalUrl(r.token))}" readonly><button class="btn" id="cpLnk">링크 복사</button><button class="btn" id="cpMsg">알림톡 문구 복사</button></div>`:''}
@@ -581,30 +591,37 @@ const saveCard=(id,key,v)=>{const c=cOf(id);if(!canEdit(c))return toast('내 업
  if(CARD_IMPORTANT.includes(key))API.audit({cid:id,field:'카드 '+key,from:String(old??''),to:String(v),by:S.me.name||S.me.email,at:Date.now()})};
 
 // 데이터 가져오기 (구글시트 표를 복사해 붙여넣기)
-const IMP_MAP=[[/사업자/,'bizNo'],[/업종\s*코드/,'indCode'],[/장부|기장\s*의무/,'book'],[/직원|인원|근로자/,'staff'],[/t\s*엣지|티엣지/i,'tedge'],[/차량/,'vehicles'],[/상반기/,'h1'],[/하반기/,'h2'],[/수입\s*금액|연\s*매출|매출액/,'prevRev'],[/창업.*(시작|연도|최초)|감면\s*시작|최초.*소득/,'startYear'],[/창업.*감면율|감면율/,'startRate'],[/중특|중소기업\s*특별/,'smeRate'],[/고용.*(연도|공제)/,'empYear'],[/연락처|휴대폰|핸드폰|전화/,'ctMain'],[/채널|플랫폼/,'channels'],[/카드/,'cards'],[/대출/,'loan'],[/재고/,'stock'],[/임대차|임차/,'rent']];
-const IMP_FIELDS=[['','(안 가져옴)'],['bizNo','사업자번호 (맞추는 기준)'],...CF.map(f=>[f[1],f[2]])];
+const IMP_MAP=[[/직전.*(특이|상담|메모)|특이\s*사항|상담\s*내용/,'prevNote'],[/직전\s*신고|신고\s*(시즌|구분)/,'prevSeason'],[/플로우|원문|url/i,'prevUrl'],[/^(고객관리\s*)?(업체명|상호)/,'name'],[/사업자/,'bizNo'],[/업종\s*코드/,'indCode'],[/장부|기장\s*의무/,'book'],[/직원|인원|근로자/,'staff'],[/t\s*엣지|티엣지/i,'tedge'],[/차량/,'vehicles'],[/상반기/,'h1'],[/하반기/,'h2'],[/수입\s*금액|연\s*매출|매출액/,'prevRev'],[/창업.*(시작|연도|최초)|감면\s*시작|최초.*소득/,'startYear'],[/창업.*감면율|감면율/,'startRate'],[/중특|중소기업\s*특별/,'smeRate'],[/고용.*(연도|공제)/,'empYear'],[/연락처|휴대폰|핸드폰|전화/,'ctMain'],[/채널|플랫폼/,'channels'],[/카드/,'cards'],[/대출/,'loan'],[/재고/,'stock'],[/임대차|임차/,'rent']];
+const IMP_FIELDS=[['','(안 가져옴)'],['bizNo','사업자번호 (맞추는 기준)'],['name','업체명 (사업자번호 열이 없을 때 맞추는 기준)'],...CF.map(f=>[f[1],f[2]])];
+const nmKey=s=>String(s||'').replace(/\(가상\)|\(주\)|㈜|주식회사|\(유\)|유한회사|\(합\)|[\s()\[\]·.,\-_/&]/g,'').toLowerCase();
 const parseTSV=t=>{const rows=[];let row=[],cell='',q=false;for(let i=0;i<t.length;i++){const ch=t[i];
  if(q){if(ch=='"'){if(t[i+1]=='"'){cell+='"';i++}else q=false}else cell+=ch}
  else if(ch=='"'&&cell==='')q=true;else if(ch=='\t'){row.push(cell);cell=''}else if(ch=='\n'||ch=='\r'){if(ch=='\r'&&t[i+1]=='\n')i++;row.push(cell);rows.push(row);row=[];cell=''}else cell+=ch}
  if(cell!==''||row.length){row.push(cell);rows.push(row)}return rows.filter(r=>r.some(x=>x.trim()))};
 S.imp=null;
-const impPlan=()=>{const I=S.imp;if(!I)return null;const bi=I.map.indexOf('bizNo');if(bi<0)return {err:'사업자번호 열을 골라 주세요'};
- const byNo={};S.clients.forEach(c=>{const d=String(c.bizNo||'').replace(/\D/g,'');if(d)(byNo[d]=byNo[d]||[]).push(c)});
- const plan={},miss=[],conf=[];let cells=0;
- I.rows.forEach(r=>{const d=String(r[bi]||'').replace(/\D/g,'');if(!d)return;const cs=byNo[d];if(!cs){miss.push(d);return}
-  cs.forEach(c=>{const k=cardOf(c.id),p=plan[c.id]||{};I.map.forEach((f,i)=>{if(!f||f=='bizNo')return;let v=String(r[i]??'').trim();if(!v)return;
+const impPlan=()=>{const I=S.imp;if(!I)return null;const bi=I.map.indexOf('bizNo'),ni=I.map.indexOf('name');if(bi<0&&ni<0)return {err:'사업자번호 열이나 업체명 열을 골라 주세요'};
+ const byNo={},byNm={};S.clients.forEach(c=>{const d=String(c.bizNo||'').replace(/\D/g,'');if(d)(byNo[d]=byNo[d]||[]).push(c);const n=nmKey(c.name);if(n)(byNm[n]=byNm[n]||[]).push(c)});
+ const plan={},miss=[],conf=[],dup=[];let cells=0;
+ I.rows.forEach(r=>{let cs;
+  if(bi>=0){const d=String(r[bi]||'').replace(/\D/g,'');if(!d)return;cs=byNo[d];if(!cs){miss.push(d);return}}
+  else{const raw=String(r[ni]||'').trim(),n=nmKey(raw);if(!n)return;cs=byNm[n];if(!cs){miss.push(raw);return}
+   const act=cs.filter(c=>c.status==='활성');if(cs.length>1&&act.length!=1){dup.push(raw);return}if(cs.length>1)cs=act}
+  cs.forEach(c=>{const k=cardOf(c.id),p=plan[c.id]||{};I.map.forEach((f,i)=>{if(!f||f=='bizNo'||f=='name')return;let v=String(r[i]??'').trim();if(!v)return;
    const def=CF.find(x=>x[1]==f);if(def[3]=='num')v=f.endsWith('Year')?num((v.match(/(19|20)\d{2}/)||['0'])[0]):num(v);if(def[3]=='multi')v=v.split(/[,/·\n]+/).map(x=>x.trim()).filter(Boolean);
    if(f=='startRate'||f=='smeRate')v=num(String(r[i]).replace('%',''));
    if(v===''||v===0&&!/^0/.test(String(r[i]).trim()))return;
    const old=k[f];if(old!=null&&old!==''&&JSON.stringify(old)!==JSON.stringify(v)){conf.push([c.name,f]);if(!I.over)return}
    p[f]=v;cells++});if(Object.keys(p).length)plan[c.id]=p})});
- return {plan,miss,conf,cells,n:Object.keys(plan).length}};
+ return {plan,miss,conf,dup,cells,n:Object.keys(plan).length,by:bi>=0?'사업자번호':'업체명'}};
 V.import=()=>{if(!isAdmin())return '<div class="card"><h2>관리자만 쓸 수 있어요</h2></div>';const I=S.imp,P=impPlan();
  return `<div class="top"><div><div class="sub">구글시트(26년 부가세·25년 종소세 신고리스트, 창업감면정리 등)에서 머리글 줄까지 표를 복사해 붙여넣으면, 사업자번호로 업체를 맞춰 이어받기 카드에 넣어요</div><h1>데이터 가져오기</h1></div></div>
  <div class="card"><h2>1. 표 붙여넣기</h2><div class="form" style="margin-top:10px"><textarea id="impIn" rows="6" placeholder="시트에서 머리글 줄부터 원하는 범위를 복사(Ctrl+C)해서 여기에 붙여넣기(Ctrl+V)"></textarea></div>
  <div class="row" style="margin-top:8px"><button class="btn p" id="impRead">읽기</button>${I?`<span class="sub">${I.rows.length}줄 · ${I.head.length}열을 읽었어요</span>`:''}</div></div>
  ${I?`<div class="card"><h2>2. 열 맞추기</h2><div class="sub" style="margin-top:4px">머리글을 보고 자동으로 골랐어요. 틀린 것만 바꿔 주세요.</div><div class="scroll" style="margin-top:10px"><table><thead><tr><th>시트 머리글</th><th>첫 줄 값</th><th>넣을 칸</th></tr></thead><tbody>${I.head.map((h,i)=>`<tr><td>${esc(h)}</td><td class="sub">${esc(String(I.rows[0]?.[i]??'').slice(0,30))}</td><td><select data-imp="${i}">${IMP_FIELDS.map(([v,l])=>`<option value="${v}" ${I.map[i]==v?'selected':''}>${esc(l)}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table></div></div>
- <div class="card"><h2>3. 확인하고 넣기</h2>${P.err?`<div class="sub" style="margin-top:6px;color:var(--bad)">${P.err}</div>`:`<div class="kpis" style="margin-top:10px">${[['넣을 업체',P.n],['넣을 칸',P.cells],['고객관리에 없는 사업자번호',P.miss.length],['기존 값과 다름',P.conf.length]].map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join('')}</div>
+ <div class="card"><h2>3. 확인하고 넣기</h2>${P.err?`<div class="sub" style="margin-top:6px;color:var(--bad)">${P.err}</div>`:`<div class="kpis" style="margin-top:10px">${[['넣을 업체',P.n],['넣을 칸',P.cells],['고객관리에 없는 '+P.by,P.miss.length],['같은 이름 여러 곳',P.dup.length],['기존 값과 다름',P.conf.length]].map(([a,b])=>`<div class="kpi"><span>${a}</span><b>${b}</b></div>`).join('')}</div>
+  <div class="sub" style="margin-top:6px">${P.by}${P.by=='업체명'?'으로':'로'} 업체를 맞췄어요${P.by=='업체명'?' ((주)·주식회사·띄어쓰기는 무시)':''}</div>
+  ${P.miss.length?`<div class="sub" style="margin-top:6px;color:var(--warn)">못 맞춘 ${P.by}: ${P.miss.slice(0,12).map(esc).join(', ')}${P.miss.length>12?` 외 ${P.miss.length-12}곳`:''} → 시트에서 고객관리와 같은 이름으로 고쳐 다시 붙여넣어 주세요</div>`:''}
+  ${P.dup.length?`<div class="sub" style="margin-top:6px;color:var(--warn)">같은 이름이 여러 곳이라 건너뜀: ${P.dup.slice(0,12).map(esc).join(', ')} → 사업자번호 열을 넣어 주세요</div>`:''}
   <label class="row sub" style="margin-top:10px"><input type="checkbox" id="impOver" ${I.over?'checked':''}> 기존 값과 다르면 시트 값으로 덮어쓰기 (끄면 빈 칸만 채움)</label>
   ${P.conf.length?`<div class="sub" style="margin-top:6px">다른 값 예: ${P.conf.slice(0,6).map(([n,f])=>esc(n)+' · '+esc((CF.find(x=>x[1]==f)||[])[2]||f)).join(' / ')}${P.conf.length>6?' 외':''}</div>`:''}
   <div class="row" style="margin-top:10px"><input id="impSrc" placeholder="출처 메모 (예: 26년 1기 부가세 신고리스트)" style="border:1px solid var(--line);border-radius:9px;padding:8px 10px;background:var(--card);width:320px"><button class="btn p" id="impGo" ${P.n?'':'disabled'}>${P.n}곳에 넣기</button></div>`}</div>`:''}`};
