@@ -166,6 +166,7 @@ const IMPORTANT=['stage','feeType','adj','adjWhy','recv','pay','mgr','ops','res'
 const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmt=n=>Number(n||0).toLocaleString('ko-KR'),num=v=>Number(String(v).replace(/[^\d-]/g,''))||0;
 const toast=m=>{const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('on'),2400)};
+const loginDay=()=>new Date().toISOString().slice(0,10);
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const Dt=s=>{const [y,m,d]=s.split('-').map(Number);return new Date(y,m-1,d)},addD=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
 const dkey=d=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');
@@ -221,16 +222,19 @@ const API=(()=>{
  return{
   start(onUser,onOut){auth.onAuthStateChanged(async u=>{
    if(!u)return onOut();
-   const t=today(),k='_loginDate_'+u.uid,last=localStorage.getItem(k);
-   if(last&&last<t){auth.signOut();return onOut('하루가 지나 다시 로그인이 필요해요')}
-   if(!last)localStorage.setItem(k,t);
+   // 하루 1회 로그인: 고객관리(index.html)와 같은 키·같은 날짜 형식(UTC 날짜)을 쓴다
+   const t=loginDay(),k='_loginDate_'+u.uid,last=localStorage.getItem(k);
+   let fresh=false;try{fresh=sessionStorage.getItem('_osJustLogin')==='1';sessionStorage.removeItem('_osJustLogin')}catch(e){}
+   if(fresh||!last)localStorage.setItem(k,t);
+   else if(last<t){auth.signOut();return onOut('하루가 지나 다시 로그인해 주세요 (보안 규칙)')}
    let allowed=null,admins=[];
    try{const a=await db.collection('config').doc('allowedEmails').get();if(a.exists){allowed=a.data().emails||null;admins=a.data().admins||[]}}catch(e){}
    const em=u.email.toLowerCase();
    if(allowed&&!allowed.map(x=>x.toLowerCase()).includes(em)){auth.signOut();return onOut('허가되지 않은 이메일이에요. 관리자에게 문의하세요.')}
    let name='';try{const m=await db.collection('os_users').doc(u.uid).get();if(m.exists)name=m.data().name||''}catch(e){}
    onUser({uid:u.uid,email:u.email,name,admin:admins.map(x=>x.toLowerCase()).includes(em)})})},
-  signIn(e,p){return auth.signInWithEmailAndPassword(e,p).then(c=>{localStorage.setItem('_loginDate_'+c.user.uid,today())})},
+  // 로그인 직후 상태 감지가 먼저 돌아서 '하루 지남'으로 바로 로그아웃되지 않도록, 로그인 전에 표시를 남긴다
+  signIn(e,p){try{sessionStorage.setItem('_osJustLogin','1')}catch(x){}return auth.signInWithEmailAndPassword(e,p).then(c=>{localStorage.setItem('_loginDate_'+c.user.uid,loginDay())}).catch(err=>{try{sessionStorage.removeItem('_osJustLogin')}catch(x){}throw err})},
   signOut(){auth.signOut()},
   // 고객관리 데이터는 읽기만 한다 (shared/main에는 절대 쓰지 않음)
   watchClients(cb,err){return db.collection('shared').doc('main').onSnapshot(s=>{const d=unpack(s.data());if(d&&Array.isArray(d.clients))cb(d.clients,d.staff||[])},err)},
@@ -615,7 +619,8 @@ const setTheme=t=>{document.documentElement.dataset.theme=t;$('#themeBtn').textC
 setTheme((()=>{try{return localStorage.getItem('os_theme')}catch(e){}})()||'dark');
 $('#themeBtn').onclick=()=>setTheme(document.documentElement.dataset.theme=='dark'?'light':'dark');
 $('#outBtn').onclick=()=>API.signOut();
-$('#lgBtn').onclick=()=>{const em=$('#lgEmail').value.trim(),pw=$('#lgPw').value;if(!em||!pw)return($('#lgMsg').textContent='이메일과 비밀번호를 넣어 주세요');API.signIn(em,pw).catch(e=>$('#lgMsg').textContent='로그인 실패: '+e.message)};
+['#lgEmail','#lgPw'].forEach(q=>$(q).addEventListener('keydown',e=>{if(e.key==='Enter')$('#lgBtn').click()}));
+$('#lgBtn').onclick=()=>{const em=$('#lgEmail').value.trim(),pw=$('#lgPw').value;if(!em||!pw)return($('#lgMsg').textContent='이메일과 비밀번호를 넣어 주세요');$('#lgMsg').textContent='로그인 중…';API.signIn(em,pw).catch(e=>{const c=e.code||'';$('#lgMsg').textContent=/invalid-credential|wrong-password|user-not-found|invalid-email/.test(c)?'이메일 또는 비밀번호가 맞지 않아요 (고객관리 시스템과 같은 계정이에요)':/too-many-requests/.test(c)?'여러 번 틀려서 잠시 막혔어요. 몇 분 뒤 다시 해 주세요':/network/.test(c)?'인터넷 연결을 확인해 주세요':'로그인하지 못했어요 · '+(c||e.message)})};
 S.staff=[];
 API.start(me=>{S.me=me;$('#loginView').classList.add('hide');$('#appView').classList.remove('hide');$('#meBox').textContent=(me.name||'이름 미설정')+(me.admin?' · 관리자':'');
  if(!me.name){location.hash='#settings';setTimeout(()=>toast('먼저 내 이름(고객관리의 담당자 이름)을 골라 주세요'),300)}
