@@ -3597,7 +3597,7 @@ function saveClient(){
 // 웹 앱은 로그인 토큰으로 허용 직원인지 확인한다. 등록은 기존 '업체 등록' 창을 채워서 열고, 저장하면 요청을 '등록완료'로 표시
 var _intake={items:[],at:0,busy:false,err:''};
 function _iesc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
-function _intakeUrl(){var u=String((data.intakeCfg&&data.intakeCfg.url)||'').trim();return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)?u:''}
+function _intakeUrl(){var u=String((data.intakeCfg&&data.intakeCfg.url)||'').trim();return /^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(u)?u:''}
 function _intakeCall(body){
   var url=_intakeUrl();if(!url)return Promise.reject(new Error('요청함 주소가 설정되지 않았어요 (설정에서 입력)'));
   if(!auth.currentUser)return Promise.reject(new Error('로그인이 필요해요'));
@@ -3625,7 +3625,7 @@ function openIntake(){
 function closeIntake(){document.getElementById('intakeModal').classList.remove('show')}
 function intakeSaveCfg(){
   var u=document.getElementById('intakeUrlIn').value.trim();
-  if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)){toast('주소는 https://script.google.com/macros/s/…/exec 모양이어야 해요');return}
+  if(u&&!/^https:\/\/script\.google\.com\/(a\/macros\/[\w.-]+|macros)\/s\/[\w-]+\/exec$/.test(u)){toast('주소는 https://script.google.com/macros/s/…/exec 모양이어야 해요');return}
   data.intakeCfg={url:u};saveData();document.getElementById('intakeCfgBox').style.display='none';toast('요청함 주소를 저장했어요');intakeLoad(true);
 }
 function _intakeDup(it){
