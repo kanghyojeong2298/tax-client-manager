@@ -257,6 +257,7 @@ tr:hover td{background:#F7F6FC}
             <div style="padding:8px 14px;cursor:pointer;font-size:12px" onmouseover="this.style.background='#f7fafc'" onmouseout="this.style.background=''" onclick="toggleDropMenu('templateMenu');downloadMgrTemplate()">🔄 담당자변경 양식</div>
           </div>
         </div>
+        <button class="btn btn-sm" data-role="edit" id="intakeBtn" style="background:#1f4fff;color:#fff" onclick="openIntake()" title="경영지원비서에서 보낸 고객등록 요청">경영지원비서 요청 <b id="intakeCnt" style="display:none;background:#fff;color:#1f4fff;border-radius:9px;padding:0 6px;margin-left:2px"></b></button>
         <button class="btn btn-primary" onclick="openClientModal()">+ 업체등록</button>
       </div>
     </div>
@@ -636,6 +637,25 @@ tr:hover td{background:#F7F6FC}
       <button class="btn btn-secondary" onclick="closePinModal()">취소</button>
       <button class="btn btn-primary" onclick="submitPinModal()">확인</button>
     </div>
+  </div>
+</div>
+</div>
+
+<!-- 경영지원비서 고객등록 요청함 -->
+<div class="MO" id="intakeModal">
+<div class="MD" style="max-width:760px">
+  <div class="MH"><h2>경영지원비서 고객등록 요청</h2><button class="MC" onclick="closeIntake()">&times;</button></div>
+  <div class="MB">
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px">
+      <span id="intakeSt" style="font-size:12px;color:#64748b;flex:1"></span>
+      <button class="btn btn-sm" onclick="intakeLoad(true)">새로고침</button>
+      <button class="btn btn-sm" onclick="var p=document.getElementById('intakeCfgBox');p.style.display=p.style.display==='none'?'':'none'">설정</button>
+    </div>
+    <div id="intakeCfgBox" style="display:none;background:#f7fafc;border:1px solid #e2e8f0;border-radius:8px;padding:10px;margin-bottom:10px">
+      <div class="FGI"><label>요청함 주소 (구글 Apps Script 웹 앱 URL · apps-script/client-intake.gs)</label><input id="intakeUrlIn" placeholder="https://script.google.com/macros/s/…/exec"></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:8px"><button class="btn btn-sm btn-primary" onclick="intakeSaveCfg()">저장</button><span style="font-size:11px;color:#64748b">경영지원비서가 구글시트 「비서 기록」 '고객등록' 탭에 남긴 요청을 읽어요</span></div>
+    </div>
+    <div id="intakeList"></div>
   </div>
 </div>
 </div>
@@ -3164,6 +3184,7 @@ function toggleSourceChannel(){
 
 // Client Modal
 function openClientModal(ec){
+  window._intakeReq=null;// 경영지원비서 요청으로 연 경우에만 openIntakeReg()가 다시 채움
   document.getElementById('clientModal').classList.add('show');popDropdowns();popLinked();popReferredBy();
   if(ec){
     document.getElementById('clientModalTitle').textContent='업체 수정';
@@ -3564,11 +3585,124 @@ function saveClient(){
     cd.managerHistory=[];
     if(cd.manager)cd.managerHistory.push({manager:cd.manager,startMonth:cd.billingStart||cd.startMonth||'',memo:'초기 배정',date:new Date().toISOString()});
     data.clients.push(cd);
-    addLog('등록',cd.id,cd.name,cd.type+'/'+cd.entityType+' · 담당:'+( cd.manager||'-')+' · 기장료:'+W(cd.fee));
+    addLog('등록',cd.id,cd.name,cd.type+'/'+cd.entityType+' · 담당:'+( cd.manager||'-')+' · 기장료:'+W(cd.fee)+(window._intakeReq?' · 경영지원비서 요청':''));
     toast(cd.id+' '+name+' 등록');
+    if(window._intakeReq){var _iq=window._intakeReq;window._intakeReq=null;intakeMark(_iq.id,'done',{clientId:cd.id})}
   }
   saveData();closeClientModal();refreshAll();
 }
+
+// ── 경영지원비서 고객등록 요청함 ──
+// 경영지원비서(Claude 앱) → 구글시트 '고객등록' 탭 → Apps Script 웹 앱(apps-script/client-intake.gs) → 여기
+// 웹 앱은 로그인 토큰으로 허용 직원인지 확인한다. 등록은 기존 '업체 등록' 창을 채워서 열고, 저장하면 요청을 '등록완료'로 표시
+var _intake={items:[],at:0,busy:false,err:''};
+function _iesc(v){return String(v==null?'':v).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function _intakeUrl(){var u=String((data.intakeCfg&&data.intakeCfg.url)||'').trim();return /^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)?u:''}
+function _intakeCall(body){
+  var url=_intakeUrl();if(!url)return Promise.reject(new Error('요청함 주소가 설정되지 않았어요 (설정에서 입력)'));
+  if(!auth.currentUser)return Promise.reject(new Error('로그인이 필요해요'));
+  return auth.currentUser.getIdToken().then(function(token){
+    return fetch(url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({token:token},body))});
+  }).then(function(r){return r.json()}).then(function(j){if(!j||!j.ok)throw new Error((j&&j.err)||'요청함 응답 오류');return j});
+}
+function _intakeBadge(){
+  var n=_intake.items.length,b=document.getElementById('intakeCnt');if(!b)return;
+  b.style.display=n?'':'none';b.textContent=n;
+}
+function intakeLoad(show){
+  if(_intake.busy||!_intakeUrl()||!auth.currentUser||!_firestoreLoaded){if(show)intakeRender();return}
+  _intake.busy=true;if(show){var st=document.getElementById('intakeSt');if(st)st.textContent='요청을 불러오는 중…'}
+  _intakeCall({action:'list'}).then(function(j){_intake.items=(j.items||[]).slice().sort(function(a,b){return String(b.at).localeCompare(String(a.at))});_intake.err='';_intake.at=Date.now()})
+    .catch(function(e){_intake.err=e.message||String(e)})
+    .then(function(){_intake.busy=false;_intakeBadge();if(document.getElementById('intakeModal').classList.contains('show'))intakeRender()});
+}
+function openIntake(){
+  document.getElementById('intakeModal').classList.add('show');
+  document.getElementById('intakeUrlIn').value=(data.intakeCfg&&data.intakeCfg.url)||'';
+  if(!_intakeUrl())document.getElementById('intakeCfgBox').style.display='';
+  intakeRender();intakeLoad(true);
+}
+function closeIntake(){document.getElementById('intakeModal').classList.remove('show')}
+function intakeSaveCfg(){
+  var u=document.getElementById('intakeUrlIn').value.trim();
+  if(u&&!/^https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec$/.test(u)){toast('주소는 https://script.google.com/macros/s/…/exec 모양이어야 해요');return}
+  data.intakeCfg={url:u};saveData();document.getElementById('intakeCfgBox').style.display='none';toast('요청함 주소를 저장했어요');intakeLoad(true);
+}
+function _intakeDup(it){
+  var nn=_normName(it.name),bz=String(it.bizNo||'').replace(/\D/g,'');
+  return data.clients.filter(function(c){return(nn&&_normName(c.name)===nn)||(bz.length===10&&String(c.bizNo||'').replace(/\D/g,'')===bz)});
+}
+function intakeRender(){
+  var st=document.getElementById('intakeSt'),box=document.getElementById('intakeList');if(!box)return;
+  if(!_intakeUrl()){st.textContent='요청함 주소를 먼저 설정해 주세요';box.innerHTML='<p style="font-size:12px;color:#64748b;line-height:1.7">1. apps-script/client-intake.gs 를 구글 Apps Script에 붙여넣고 웹 앱으로 배포<br>2. 나온 주소를 위 설정에 저장<br>3. 경영지원비서에서 [고객 등록]으로 보낸 요청이 여기 모여요</p>';return}
+  if(_intake.err){st.innerHTML='<span style="color:#e53e3e">'+_iesc(_intake.err)+'</span>'}
+  else st.textContent=_intake.at?('대기 '+_intake.items.length+'건 · '+new Date(_intake.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})+' 기준'):'불러오는 중…';
+  if(!_intake.items.length){box.innerHTML=_intake.at?'<p style="font-size:12px;color:#64748b">대기 중인 요청이 없어요.</p>':'';return}
+  box.innerHTML=_intake.items.map(function(it,i){
+    var dup=_intakeDup(it),tag=it.biz||'일반',tc=tag==='전자상거래'?'#0f766e':tag==='스타트업'?'#7c3aed':'#64748b';
+    var line=[it.entity,it.type,it.manager?'담당 '+it.manager:'',Number(it.fee)?'기장료 '+W(it.fee):'',it.startMonth?'시작 '+it.startMonth:'',it.origin==='이관'?'이관'+(it.originOffice?'('+it.originOffice+')':''):'',it.source].filter(Boolean).map(_iesc).join(' · ');
+    return '<div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:8px'+(it.status==='보류'?';background:#fffbeb':'')+'">'+
+      '<div style="display:flex;gap:6px;align-items:baseline;flex-wrap:wrap"><b style="font-size:13px">'+_iesc(it.name)+'</b><span style="font-size:11px;color:#fff;background:'+tc+';border-radius:8px;padding:0 7px">'+_iesc(tag)+'</span>'+(it.status==='보류'?'<span style="font-size:11px;color:#b45309">보류</span>':'')+
+      '<span style="font-size:11px;color:#64748b">'+_iesc(it.owner||'')+(it.phone?' · '+_iesc(it.phone):'')+'</span><span style="margin-left:auto;font-size:11px;color:#94a3b8">'+_iesc(it.at)+' · '+_iesc(it.by||'')+'</span></div>'+
+      '<div style="font-size:11px;color:#4a5568;margin-top:4px">'+(line||'-')+'</div>'+
+      (it.notes?'<div style="font-size:11px;color:#64748b;margin-top:3px;white-space:pre-wrap">'+_iesc(it.notes)+'</div>':'')+
+      (dup.length?'<div style="font-size:11px;color:#c05621;margin-top:4px">⚠️ 이미 있는 업체: '+dup.map(function(c){return _iesc(c.id+' '+c.name+' ('+c.status+')')}).join(', ')+'</div>':'')+
+      '<div style="display:flex;gap:6px;margin-top:8px;flex-wrap:wrap"><button class="btn btn-sm btn-primary" onclick="openIntakeReg('+i+')">업체 등록 창 열기</button>'+
+      (dup.length?'<button class="btn btn-sm" onclick="intakeLinkExisting('+i+')">기존 업체로 처리</button>':'')+
+      '<button class="btn btn-sm" onclick="intakeAct('+i+',\'hold\')">보류</button><button class="btn btn-sm" style="color:#e53e3e" onclick="intakeAct('+i+',\'reject\')">반려</button></div></div>';
+  }).join('');
+}
+function _intakeSel(id,v){
+  var el=document.getElementById(id);v=String(v||'').trim();if(!el||!v)return false;
+  if([].some.call(el.options,function(o){return o.value===v})){el.value=v;return true}return false;
+}
+function _intakeYM(s){var m=/(\d{4})\D+(\d{1,2})/.exec(String(s||''));return m?m[1]+'-'+('0'+m[2]).slice(-2):''}
+function _intakeYMD(s){var m=/(\d{4})\D+(\d{1,2})\D+(\d{1,2})/.exec(String(s||''));return m?m[1]+'-'+('0'+m[2]).slice(-2)+'-'+('0'+m[3]).slice(-2):''}
+function _intakeBirth(s){var d=String(s||'').replace(/\D/g,'');if(d.length===8)return d.slice(2);return d.length===6?d:''}
+function openIntakeReg(i){
+  var it=_intake.items[i];if(!it)return;
+  closeIntake();openClientModal();
+  var set=function(id,v){var el=document.getElementById(id);if(el&&v!=null&&String(v).trim()!=='')el.value=String(v).trim()};
+  var miss=[];
+  set('f_name',it.name);set('f_owner',it.owner);set('f_ownerBirth',_intakeBirth(it.birth));
+  set('f_bizNo',String(it.bizNo||'').replace(/\D/g,'').slice(0,10));set('f_bizEmail',it.email);
+  if(it.entity&&!_intakeSel('f_entity',it.entity))miss.push('개인/법인: '+it.entity);
+  _intakeSel('f_biz',it.biz||'일반');onBizChange();if(it.ecom)_intakeSel('f_ecom',it.ecom);
+  _intakeSel('f_type',it.type||'1부');onTypeChange();
+  [['f_manager',it.manager,'담당자'],['f_firstConsultant',it.firstConsultant,'1차상담자'],['f_finalConsultant',it.finalConsultant,'최종상담자']].forEach(function(x){if(x[1]&&!_intakeSel(x[0],x[1]))miss.push(x[2]+': '+x[1])});
+  if(Number(it.fee)||it.fee==='0')set('f_fee',Number(it.fee)||0);if(Number(it.adjFee))set('f_adjFee',Number(it.adjFee));
+  var ym=_intakeYM(it.startMonth);if(ym){set('f_startMonth',ym);set('f_billingStart',ym)}
+  set('f_contractDate',_intakeYMD(it.contractDate));
+  if(it.origin)_intakeSel('f_clientOrigin',it.origin);toggleOriginOffice();set('f_originOffice',it.originOffice);
+  if(it.source&&!_intakeSel('f_sourceChannel',it.source)){_intakeSel('f_sourceChannel','기타');miss.push('유입경로: '+it.source)}
+  toggleSourceChannel();
+  var notes=[it.notes,it.phone?'연락처: '+it.phone:'',miss.length?'(목록에 없어 직접 고를 값) '+miss.join(', '):'','경영지원비서 요청 '+(it.at||'')+(it.by?' · '+it.by:'')].filter(Boolean).join('\n');
+  set('f_notes',notes);
+  window._intakeReq={id:it.id,name:it.name};
+  toast(miss.length?'요청 내용을 채웠어요 · 직접 골라야 할 칸: '+miss.join(', '):'요청 내용을 채웠어요 · 확인 후 저장하면 요청이 등록완료로 바뀌어요');
+}
+function intakeMark(id,action,extra){
+  return _intakeCall(Object.assign({action:action,id:id},extra||{})).then(function(){
+    _intake.items=_intake.items.filter(function(x){return x.id!==id||action==='hold'});
+    if(action==='hold')_intake.items.forEach(function(x){if(x.id===id)x.status='보류'});
+    _intakeBadge();if(document.getElementById('intakeModal').classList.contains('show'))intakeRender();
+    if(action==='done')toast('경영지원비서 요청을 등록완료로 표시했어요');
+  }).catch(function(e){toast('⚠️ 요청함 표시 실패: '+(e.message||e)+' — 요청함에서 다시 처리해 주세요','error')});
+}
+function intakeAct(i,action){
+  var it=_intake.items[i];if(!it)return;
+  var memo=prompt((action==='reject'?'반려':'보류')+' 사유 (선택)','');if(memo===null)return;
+  intakeMark(it.id,action,{memo:memo});
+}
+function intakeLinkExisting(i){
+  var it=_intake.items[i];if(!it)return;var dup=_intakeDup(it);if(!dup.length)return;
+  var c=dup.length===1?dup[0]:null;
+  if(!c){var pick=prompt('어느 업체로 처리할까요? 업체번호를 입력하세요\n'+dup.map(function(x){return x.id+' '+x.name+' ('+x.status+')'}).join('\n'),dup[0].id);if(pick===null)return;c=dup.find(function(x){return x.id===pick.trim()});if(!c){toast('목록에 없는 업체번호예요');return}}
+  if(!confirm(it.name+' 요청을 기존 업체 '+c.id+' '+c.name+'(으)로 처리할까요? (새로 등록하지 않아요)'))return;
+  intakeMark(it.id,'done',{clientId:c.id,memo:'기존 업체 '+c.id+'로 처리'});
+}
+[6000,15000,40000].forEach(function(ms){setTimeout(function(){if(!_intake.at)intakeLoad(false)},ms)});
+setInterval(function(){intakeLoad(false)},3*60*1000);
 
 // View detail
 function viewClient(id){
